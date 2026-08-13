@@ -20,6 +20,7 @@ import CompanyLogin from './pages/CompanyLogin';
 import ExpenseMaster from './pages/ExpenseMaster';
 import SeedDatabase from './pages/SeedDatabase';
 import ExpenseTransaction from './pages/ExpenseTransaction';
+import EstimatesList from './pages/EstimatesList';
 
 // Import Barcode Manager
 import BarcodeManager from './pages/BarcodeManager'; // Save the barcode component as pages/BarcodeManager.jsx
@@ -131,6 +132,7 @@ const App = () => {
           <Route path="/masters/expense" element={<ExpenseMaster />} />
           <Route path="/masters/expense-transaction" element={<ExpenseTransaction />} />
           <Route path="/seed-database" element={<SeedDatabase />} />
+          <Route path="/estimates" element={<EstimatesList />} />
 
           {/* Catch all - redirect to dashboard */}
           <Route path="*" element={<Navigate to="/dashboard" replace />} />

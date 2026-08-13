@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import axios from "axios";
 
-import { formatDateTime, formatForInput, formatCurrency, formatQuantityDisplay } from '../utils/formatters';
+import { formatCurrency } from '../utils/formatters';
 import { roundToTwoDecimals } from '../utils/mathHelpers';
 import { handlePrintBill } from '../utils/printBill';
 
@@ -37,7 +37,7 @@ const Reports = () => {
   const [loadingCustomers, setLoadingCustomers] = useState(false);
   
   // Due status filter states
-  const [dueStatusFilter, setDueStatusFilter] = useState("all"); // "all", "due", "no_due"
+  const [dueStatusFilter, setDueStatusFilter] = useState("all");
   
   // Payment modal states
   const [showPaymentModal, setShowPaymentModal] = useState(false);
@@ -57,7 +57,7 @@ const Reports = () => {
   // Filter panel collapsed state
   const [filtersExpanded, setFiltersExpanded] = useState(true);
 
-  // ✅ Set default dates when switching to custom
+  // Set default dates when switching to custom
   useEffect(() => {
     if (type === "custom") {
       const today = new Date().toISOString().split("T")[0];
@@ -68,7 +68,7 @@ const Reports = () => {
     }
   }, [type]);
 
-  // ✅ Fetch unique customers for filter (with company filter)
+  // Fetch unique customers for filter
   const fetchCustomers = async () => {
     if (!companyId) {
       console.error("No company ID found");
@@ -77,7 +77,7 @@ const Reports = () => {
     
     setLoadingCustomers(true);
     try {
-      const response = await axios.get(`${API}/bills/customers?companyId=${companyId}`, {
+      const response = await axios.get(`${API}/reports/customers?companyId=${companyId}`, {
         timeout: 10000
       });
       if (response.data.success) {
@@ -90,7 +90,7 @@ const Reports = () => {
     }
   };
 
-  // Load customers on component mount (only if company exists)
+  // Load customers on component mount
   useEffect(() => {
     if (companyId) {
       fetchCustomers();
@@ -111,7 +111,6 @@ const Reports = () => {
 
       // Handle different period types
       if (type === "all") {
-        // For "All" - fetch from year 2000 to current date
         const startDate = new Date("2000-01-01");
         const endDate = new Date();
         url += `&from=${startDate.toISOString().split('T')[0]}&to=${endDate.toISOString().split('T')[0]}`;
@@ -123,7 +122,6 @@ const Reports = () => {
         }
         url += `&from=${from}&to=${to}`;
       }
-      // For daily, weekly, monthly - no additional date params needed as backend handles them
 
       // Add customer filter if selected
       if (customerFilter) {
@@ -141,29 +139,53 @@ const Reports = () => {
       
       console.log("Response received:", res.data);
       
-      // Format amounts to 2 decimal places
+      // Map backend fields to frontend fields
       let filteredBills = (res.data.bills || []).map(bill => {
+        // Backend returns: OriginalPaid, paidFromHistory, currentDue
+        const originalPaidAmt = roundToTwoDecimals(bill.OriginalPaid || 0);
+        const historyPaidAmt = roundToTwoDecimals(bill.paidFromHistory || 0);
+        const combinedPaid = roundToTwoDecimals(originalPaidAmt + historyPaidAmt);
+        const combinedDue = roundToTwoDecimals(
+          Math.max(
+            0,
+            bill.currentDue !== undefined && bill.currentDue !== null
+              ? bill.currentDue
+              : (bill.total || 0) - combinedPaid
+          )
+        );
+
         return {
           ...bill,
-          _id: bill._id || bill.id || bill.billId,
-          originalId: bill._id || bill.id,
-          total: roundToTwoDecimals(bill.total || 0),
-          paid: roundToTwoDecimals(bill.paid || 0),
-          due: roundToTwoDecimals(bill.due || 0),
-          subtotal: roundToTwoDecimals(bill.subtotal || 0),
+          _id: bill._id || bill.id,
+          billNumber: bill.billNumber,
+          date: bill.date,
+          customer: bill.customer || "Walk-in",
+          customerPhone: bill.customerPhone,
+          paymentMethod: bill.paymentMethod,
           rateType: bill.rateType || 'retail',
-          discountAmount: roundToTwoDecimals(bill.discountAmount || 0)
+          total: roundToTwoDecimals(bill.total || 0),
+          paid: combinedPaid,
+          due: combinedDue,
+          originalPaid: originalPaidAmt,
+          historyPaid: historyPaidAmt,
+          subtotal: roundToTwoDecimals(bill.subtotal || 0),
+          discountAmount: roundToTwoDecimals(bill.discountAmount || 0),
+          paymentHistory: bill.paymentHistory || [],
+          items: bill.items || [],
+          status: bill.status || (combinedDue <= 0.01
+            ? 'completed'
+            : (combinedPaid > 0 ? 'partially_paid' : 'pending'))
         };
       });
       
-      // ✅ Apply due status filter
+      // Apply due status filter
       if (dueStatusFilter === "due") {
-        filteredBills = filteredBills.filter(bill => bill.due > 0);
+        filteredBills = filteredBills.filter(bill => bill.due > 0.01);
       } else if (dueStatusFilter === "no_due") {
-        filteredBills = filteredBills.filter(bill => bill.due <= 0);
+        filteredBills = filteredBills.filter(bill => bill.due <= 0.01);
       }
       
-      // Calculate summary based on filtered bills
+      // Calculate summary
       const filteredSummary = {
         grandTotal: roundToTwoDecimals(filteredBills.reduce((sum, bill) => sum + bill.total, 0)),
         totalPaid: roundToTwoDecimals(filteredBills.reduce((sum, bill) => sum + bill.paid, 0)),
@@ -181,7 +203,6 @@ const Reports = () => {
         errorMessage += "Request timeout. Please check your connection.";
       } else if (err.message === 'Network Error') {
         errorMessage += "Network error. Make sure your mobile is connected to the same network as the server.\n\n";
-        errorMessage += "If using localhost, try using your computer's IP address instead.\n";
         errorMessage += `Current API: ${API}`;
       } else if (err.response) {
         errorMessage += `Server error: ${err.response.status}`;
@@ -202,7 +223,7 @@ const Reports = () => {
     }
   }, [type, from, to, customerFilter, dueStatusFilter, companyId]);
 
-  // ✅ Redirect if no company
+  // Redirect if no company
   useEffect(() => {
     if (!companyId) {
       const timer = setTimeout(() => {
@@ -212,7 +233,7 @@ const Reports = () => {
     }
   }, [companyId, navigate]);
 
-  // ✅ Format date → 22-Mar-2026
+  // Format date → 22-Mar-2026
   const formatDate = (date) => {
     if (!date) return "N/A";
     try {
@@ -226,7 +247,7 @@ const Reports = () => {
     }
   };
 
-  // ✅ Handle edit bill - Navigate to POS with edit mode
+  // Handle edit bill - Navigate to POS with edit mode
   const handleEditBill = (bill) => {
     const billId = bill._id || bill.id || bill.billId;
     
@@ -238,7 +259,7 @@ const Reports = () => {
     navigate(`/pos/edit/${billId}`);
   };
 
-  // ✅ Handle edit bill for Retail POS (NEW)
+  // Handle edit bill for Retail POS
   const handleEditBillRetail = (bill) => {
     const billId = bill._id || bill.id || bill.billId;
     
@@ -250,7 +271,7 @@ const Reports = () => {
     navigate(`/RetailPos/edit/${billId}`);
   };
 
-  // ✅ Handle delete bill (only for admins)
+  // Handle delete bill (only for admins)
   const handleDeleteBill = async (bill) => {
     if (!canDelete) {
       alert("You don't have permission to delete bills");
@@ -272,7 +293,7 @@ const Reports = () => {
         
         if (response.data.success) {
           alert("Bill deleted successfully!");
-          fetchReport(); // Refresh the report
+          fetchReport();
         } else {
           alert("Failed to delete bill");
         }
@@ -283,42 +304,21 @@ const Reports = () => {
     }
   };
 
-  // ✅ Handle view bill details
-  const handleViewBill = (bill) => {
-    const message = `
-      Bill #${bill.billNumber}
-      ID: ${bill._id || bill.id || 'N/A'}
-      Date: ${formatDate(bill.date)}
-      Customer: ${bill.customer || "Walk-in"}
-      Rate Type: ${bill.rateType === 'wholesale' ? 'Wholesale' : 'Retail'}
-      Total: ${formatCurrency(bill.total)}
-      Paid: ${formatCurrency(bill.paid)}
-      Due: ${formatCurrency(bill.due)}
-      Payment: ${bill.paymentMethod}
-      ${bill.items ? `Items: ${bill.items.length}` : ''}
-    `;
-    alert(message);
-  };
-
-  // ✅ Handle print bill - Using the imported handlePrintBill
+  // Handle print bill
   const handlePrintBillWeb = (bill) => {
-    // Get the bill ID - this is the MongoDB _id
     const billId = bill._id || bill.id || bill.billId;
     
     if (!billId) {
-      alert("Cannot print this bill: No ID found. Please check the bill data.");
+      alert("Cannot print this bill: No ID found.");
       console.error("No bill ID found for bill:", bill);
       return;
     }
     
     console.log("Printing bill with ID:", billId);
-    
-    // Call handlePrintBill with just the billId
-    // The onClose callback is optional
     handlePrintBill(billId);
   };
   
-  // ✅ Handle delete payment record (only for admins)
+  // Handle delete payment record
   const handleDeletePayment = async (paymentIndex) => {
     if (!canDelete) {
       alert("You don't have permission to delete payment records");
@@ -340,9 +340,7 @@ const Reports = () => {
       
       if (response.data.success) {
         alert("Payment record deleted successfully!");
-        // Refresh payment history
         await fetchPaymentHistory(selectedBillForHistory);
-        // Refresh report to update totals
         fetchReport();
       } else {
         alert("Failed to delete payment record");
@@ -361,7 +359,6 @@ const Reports = () => {
     const ESC = '\x1B';
     const GS  = '\x1D';
 
-    // ── Printer commands ────────────────────────────────────────────────────
     const INIT        = ESC + '@';
     const BOLD_ON     = ESC + 'E' + '\x01';
     const BOLD_OFF    = ESC + 'E' + '\x00';
@@ -373,9 +370,7 @@ const Reports = () => {
 
     const LINE_WIDTH = 48;
     const SEP        = '-'.repeat(LINE_WIDTH);
-    const SEP2       = '='.repeat(LINE_WIDTH);
 
-    // ── Helpers ──────────────────────────────────────────────────────────────
     const left = (text) => {
       const s = String(text);
       return s.substring(0, LINE_WIDTH) + '\n';
@@ -403,12 +398,10 @@ const Reports = () => {
         hour: '2-digit', minute: '2-digit', hour12: true
       });
 
-    // ── Build receipt ─────────────────────────────────────────────────────────
     let p = '';
     p += INIT;
     p += FONT_NORMAL;
 
-    // ── HEADER ───────────────────────────────────────────────────────────────
     p += ALIGN_CTR;
     p += FONT_DBLH;
     p += 'YOUR SHOP NAME\n';
@@ -420,7 +413,6 @@ const Reports = () => {
     p += BOLD_ON + 'PAYMENT HISTORY\n' + BOLD_OFF;
     p += SEP + '\n';
 
-    // ── BILL INFO ─────────────────────────────────────────────────────────────
     p += ALIGN_LEFT;
     p += BOLD_ON + 'BILL INFORMATION\n' + BOLD_OFF;
     p += SEP + '\n';
@@ -436,29 +428,19 @@ const Reports = () => {
     }
     p += SEP + '\n';
 
-    // ── PAYMENT SUMMARY ───────────────────────────────────────────────────────
     p += ALIGN_LEFT;
     p += BOLD_ON + 'PAYMENT SUMMARY\n' + BOLD_OFF;
     p += SEP + '\n';
     p += twoCol('Bill Total:',       'Rs.' + fmtAmt(selectedBillForHistory.total));
-    p += twoCol('Paid at Creation:', 'Rs.' + fmtAmt(selectedBillForHistory.originalPaidAmount || 0));
-    p += twoCol('Due at Creation:',  'Rs.' + fmtAmt(selectedBillForHistory.originalDueAmount  || 0));
-
-    if ((selectedBillForHistory.totalFromHistory || 0) > 0) {
-      p += twoCol('Additional Paid:', 'Rs.' + fmtAmt(selectedBillForHistory.totalFromHistory));
-    }
-
+    p += twoCol('Original Paid:',    'Rs.' + fmtAmt(selectedBillForHistory.originalPaid || 0));
+    p += twoCol('Additional Paid:',  'Rs.' + fmtAmt(selectedBillForHistory.historyPaid || 0));
+    p += twoCol('Total Paid:',       'Rs.' + fmtAmt(selectedBillForHistory.totalPaid || 0));
+    p += twoCol('Remaining Due:',    'Rs.' + fmtAmt(selectedBillForHistory.remainingDue || 0));
     p += SEP + '\n';
-    p += BOLD_ON;
-    p += twoCol('TOTAL PAID:',    'Rs.' + fmtAmt(selectedBillForHistory.totalPaid));
-    p += twoCol('REMAINING DUE:', 'Rs.' + fmtAmt(selectedBillForHistory.remainingDue));
-    p += BOLD_OFF;
-    p += SEP2 + '\n';
 
-    // ── PAYMENT RECORDS ───────────────────────────────────────────────────────
     p += ALIGN_LEFT;
     if (paymentHistory.length > 0) {
-      p += BOLD_ON + 'PAYMENT RECORDS\n' + BOLD_OFF;
+      p += BOLD_ON + 'ADDITIONAL PAYMENT RECORDS\n' + BOLD_OFF;
       p += SEP + '\n';
 
       paymentHistory.forEach((payment, index) => {
@@ -498,7 +480,6 @@ const Reports = () => {
       p += SEP + '\n';
     }
 
-    // ── FOOTER ────────────────────────────────────────────────────────────────
     p += ALIGN_CTR;
     p += '* Official Payment Record *\n';
     p += 'Thank You for Your Payment\n';
@@ -507,11 +488,9 @@ const Reports = () => {
     p += 'Powered by POS System\n';
     p += SEP + '\n';
 
-    // ── CUT ───────────────────────────────────────────────────────────────────
     p += ALIGN_LEFT;
     p += PAPER_CUT;
 
-    // ── Send to RawBT ─────────────────────────────────────────────────────────
     try {
       const intentUrl = `intent:${encodeURIComponent(p)}#Intent;scheme=rawbt;package=ru.a402d.rawbtprinter;end;`;
       window.location.href = intentUrl;
@@ -521,7 +500,7 @@ const Reports = () => {
     }
   };
   
-  // ✅ Fetch payment history
+  // Fetch payment history
   const fetchPaymentHistory = async (bill) => {
     const billId = bill._id || bill.id;
     if (!billId) {
@@ -537,22 +516,33 @@ const Reports = () => {
       console.log("Payment history response:", response.data);
       
       if (response.data.success) {
-        // Format payment history amounts
-        const formattedHistory = (response.data.paymentHistory || []).map(payment => ({
+        const billData = response.data.bill;
+        const historyData = response.data.paymentHistory || [];
+        
+        const formattedHistory = historyData.map((payment, index) => ({
           ...payment,
           amount: roundToTwoDecimals(payment.amount || 0),
-          index: payment.index
+          index: index
         }));
+        
+        const originalPaid = billData.originalPaidAmount || bill.originalPaid || 0;
+        const historyPaid = formattedHistory.reduce((sum, p) => sum + p.amount, 0);
+        const totalPaid = roundToTwoDecimals(originalPaid + historyPaid);
+        const remainingDue = roundToTwoDecimals(Math.max(0, (billData.total || bill.total || 0) - totalPaid));
         
         setPaymentHistory(formattedHistory);
         setSelectedBillForHistory({
           ...bill,
-          total: roundToTwoDecimals(response.data.bill.total),
-          originalPaidAmount: roundToTwoDecimals(response.data.bill.originalPaidAmount || 0),
-          originalDueAmount: roundToTwoDecimals(response.data.bill.originalDueAmount || 0),
-          totalFromHistory: roundToTwoDecimals(response.data.bill.totalFromHistory || 0),
-          totalPaid: roundToTwoDecimals(response.data.bill.totalPaid || 0),
-          remainingDue: roundToTwoDecimals(response.data.bill.remainingDue || 0)
+          _id: billData._id || bill._id,
+          billNumber: billData.billNumber || bill.billNumber,
+          total: roundToTwoDecimals(billData.total || bill.total || 0),
+          originalPaid: roundToTwoDecimals(originalPaid),
+          historyPaid: roundToTwoDecimals(historyPaid),
+          totalPaid: roundToTwoDecimals(totalPaid),
+          remainingDue: roundToTwoDecimals(remainingDue),
+          status: billData.status || bill.status || (remainingDue === 0 ? 'completed' : (totalPaid > 0 ? 'partially_paid' : 'pending')),
+          customer: billData.customer || bill.customer || "Walk-in",
+          customerPhone: billData.customerPhone || bill.customerPhone || ""
         });
         setShowPaymentHistoryModal(true);
       } else {
@@ -566,21 +556,21 @@ const Reports = () => {
     }
   };
 
-  // ✅ Handle pay due - Open payment modal
+  // Handle pay due
   const handlePayDue = (bill) => {
     console.log("Opening payment modal for bill:", bill);
-    if (bill.due <= 0) {
+    if (bill.due <= 0.01) {
       alert("This bill has no due amount");
       return;
     }
     setSelectedBill(bill);
-    setPaymentAmount(bill.due.toString()); // Default to full due amount
+    setPaymentAmount(bill.due.toString());
     setPaymentMethod("cash");
     setTransactionId("");
     setShowPaymentModal(true);
   };
 
-  // ✅ Process payment
+  // Process payment
   const processPayment = async () => {
     if (!selectedBill) return;
     
@@ -604,7 +594,6 @@ const Reports = () => {
         paymentMethod: paymentMethod
       };
       
-      // Add transaction ID for UPI payments
       if (paymentMethod === "upi" && transactionId) {
         paymentData.transactionId = transactionId;
       }
@@ -631,7 +620,12 @@ const Reports = () => {
         setSelectedBill(null);
         setPaymentAmount("");
         setTransactionId("");
-        fetchReport(); // Refresh the report
+        
+        await fetchReport();
+        
+        if (showPaymentHistoryModal && selectedBillForHistory) {
+          await fetchPaymentHistory(selectedBillForHistory);
+        }
       } else {
         alert("Failed to record payment");
       }
@@ -653,7 +647,7 @@ const Reports = () => {
     }
   };
 
-  // ✅ Close payment modal
+  // Close payment modal
   const closePaymentModal = () => {
     if (!processingPayment) {
       setShowPaymentModal(false);
@@ -663,7 +657,7 @@ const Reports = () => {
     }
   };
 
-  // ✅ Clear all filters
+  // Clear all filters
   const clearAllFilters = () => {
     setCustomerFilter("");
     setDueStatusFilter("all");
@@ -672,7 +666,7 @@ const Reports = () => {
     setTo("");
   };
 
-  // ✅ Retry fetch
+  // Retry fetch
   const handleRetry = () => {
     fetchReport();
   };
@@ -724,9 +718,8 @@ const Reports = () => {
         </div>
       )}
 
-      {/* FILTERS SECTION - Improved Design */}
+      {/* FILTERS SECTION */}
       <div className="bg-white rounded-xl shadow-sm mb-6 overflow-hidden">
-        {/* Filter Header */}
         <div 
           className="px-4 py-3 bg-gradient-to-r from-blue-50 to-indigo-50 border-b border-gray-200 flex justify-between items-center cursor-pointer"
           onClick={() => setFiltersExpanded(!filtersExpanded)}
@@ -758,10 +751,9 @@ const Reports = () => {
           </div>
         </div>
 
-        {/* Filter Content */}
         {filtersExpanded && (
           <div className="p-4 space-y-4">
-            {/* Row 1: Date Range */}
+            {/* Date Range */}
             <div>
               <label className="block text-xs font-semibold text-gray-600 mb-2 uppercase tracking-wide">
                 📅 Date Range
@@ -776,7 +768,7 @@ const Reports = () => {
                   <option value="daily">📅 Today</option>
                   <option value="weekly">📆 Last 7 Days</option>
                   <option value="monthly">📊 This Month</option>
-                  <option value="all">🗓️ All Time (From 2000)</option>
+                  <option value="all">🗓️ All Time</option>
                   <option value="custom">⚙️ Custom Range</option>
                 </select>
 
@@ -809,7 +801,7 @@ const Reports = () => {
               </div>
             </div>
 
-            {/* Row 2: Customer Filter */}
+            {/* Customer Filter */}
             <div>
               <label className="block text-xs font-semibold text-gray-600 mb-2 uppercase tracking-wide">
                 👤 Customer
@@ -843,7 +835,7 @@ const Reports = () => {
               )}
             </div>
 
-            {/* Row 3: Payment Status Filter */}
+            {/* Payment Status Filter */}
             <div>
               <label className="block text-xs font-semibold text-gray-600 mb-2 uppercase tracking-wide">
                 💰 Payment Status
@@ -929,7 +921,7 @@ const Reports = () => {
         </div>
       )}
 
-      {/* SUMMARY CARDS - Improved Design */}
+      {/* SUMMARY CARDS */}
       {!loading && !error && (
         <>
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 mb-6">
@@ -983,7 +975,7 @@ const Reports = () => {
             )}
           </div>
 
-          {/* TABLE - Improved Design */}
+          {/* TABLE */}
           <div className="bg-white rounded-xl shadow-sm overflow-hidden">
             <div className="overflow-x-auto">
               <table className="w-full text-sm">
@@ -992,6 +984,7 @@ const Reports = () => {
                     <th className="px-4 py-3 text-left text-xs font-semibold text-gray-600">Bill No</th>
                     <th className="px-4 py-3 text-left text-xs font-semibold text-gray-600">Date</th>
                     <th className="px-4 py-3 text-left text-xs font-semibold text-gray-600">Customer</th>
+                    <th className="px-4 py-3 text-center text-xs font-semibold text-gray-600">Status</th>
                     <th className="px-4 py-3 text-center text-xs font-semibold text-gray-600">Rate Type</th>
                     <th className="px-4 py-3 text-right text-xs font-semibold text-gray-600">Amount</th>
                     <th className="px-4 py-3 text-right text-xs font-semibold text-gray-600">Paid</th>
@@ -1014,6 +1007,17 @@ const Reports = () => {
                         </td>
                         <td className="px-4 py-3 text-center">
                           <span className={`inline-flex items-center px-2.5 py-1 rounded-full text-xs font-semibold ${
+                            bill.status === 'completed' || bill.due <= 0.01 ? 'bg-green-100 text-green-700' :
+                            bill.status === 'partially_paid' ? 'bg-yellow-100 text-yellow-700' :
+                            'bg-gray-100 text-gray-700'
+                          }`}>
+                            {bill.status === 'completed' || bill.due <= 0.01 ? '✅ Paid' :
+                             bill.status === 'partially_paid' ? '⚠️ Partial' :
+                             '📋 Pending'}
+                          </span>
+                        </td>
+                        <td className="px-4 py-3 text-center">
+                          <span className={`inline-flex items-center px-2.5 py-1 rounded-full text-xs font-semibold ${
                             bill.rateType === 'wholesale' 
                               ? 'bg-purple-100 text-purple-700' 
                               : 'bg-indigo-100 text-indigo-700'
@@ -1027,12 +1031,11 @@ const Reports = () => {
                         <td className="px-4 py-3 text-right font-semibold text-green-600">
                           {formatCurrency(bill.paid)}
                         </td>
-                        <td className={`px-4 py-3 text-right font-semibold ${bill.due > 0 ? 'text-red-600' : 'text-gray-500'}`}>
+                        <td className={`px-4 py-3 text-right font-semibold ${bill.due > 0.01 ? 'text-red-600' : 'text-gray-500'}`}>
                           {formatCurrency(bill.due)}
                         </td>
                         <td className="px-4 py-3 text-center">
                           <div className="flex flex-wrap gap-1 justify-center">
-                            {/* Edit Button - Regular POS */}
                             <button
                               onClick={() => handleEditBill(bill)}
                               className="p-1.5 bg-blue-100 text-blue-600 rounded hover:bg-blue-200 transition"
@@ -1041,7 +1044,6 @@ const Reports = () => {
                               ✏️ POS
                             </button>
                             
-                            {/* Edit Button - Retail POS */}
                             <button
                               onClick={() => handleEditBillRetail(bill)}
                               className="p-1.5 bg-indigo-100 text-indigo-600 rounded hover:bg-indigo-200 transition"
@@ -1057,7 +1059,8 @@ const Reports = () => {
                             >
                               📜
                             </button>
-                            {bill.due > 0 && (
+                            
+                            {bill.due > 0.01 && (
                               <button
                                 onClick={() => handlePayDue(bill)}
                                 className="p-1.5 bg-yellow-100 text-yellow-700 rounded hover:bg-yellow-200 transition"
@@ -1066,6 +1069,7 @@ const Reports = () => {
                                 💰
                               </button>
                             )}
+                            
                             <button
                               onClick={() => handlePrintBillWeb(bill)}
                               className="p-1.5 bg-purple-100 text-purple-600 rounded hover:bg-purple-200 transition"
@@ -1073,6 +1077,7 @@ const Reports = () => {
                             >
                               🖨️
                             </button>
+                            
                             {canDelete && (
                               <button
                                 onClick={() => handleDeleteBill(bill)}
@@ -1088,7 +1093,7 @@ const Reports = () => {
                     ))
                   ) : (
                     <tr>
-                      <td colSpan="8" className="text-center py-12 text-gray-400">
+                      <td colSpan="9" className="text-center py-12 text-gray-400">
                         <div className="text-4xl mb-2">📭</div>
                         <p>No data found</p>
                         <p className="text-xs mt-1">Try adjusting your filters</p>
@@ -1106,16 +1111,17 @@ const Reports = () => {
               <button
                 onClick={() => {
                   const csv = [
-                    ['Bill No', 'Date', 'Customer', 'Rate Type', 'Total', 'Paid', 'Due', 'Payment Method'],
+                    ['Bill No', 'Date', 'Customer', 'Status', 'Rate Type', 'Total', 'Paid', 'Due', 'Payment Method'],
                     ...bills.map(bill => [
                       bill.billNumber,
                       formatDate(bill.date),
                       bill.customer || 'Walk-in',
+                      bill.status || (bill.due <= 0.01 ? 'Completed' : 'Pending'),
                       bill.rateType === 'wholesale' ? 'Wholesale' : 'Retail',
                       bill.total.toFixed(2),
                       bill.paid.toFixed(2),
                       bill.due.toFixed(2),
-                      bill.paymentMethod
+                      bill.paymentMethod || 'N/A'
                     ])
                   ].map(row => row.join(',')).join('\n');
                   
@@ -1136,7 +1142,7 @@ const Reports = () => {
         </>
       )}
 
-      {/* PAYMENT MODAL - Fixed Text Colors */}
+      {/* PAYMENT MODAL */}
       {showPaymentModal && selectedBill && (
         <div 
           className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50 p-4"
@@ -1254,7 +1260,7 @@ const Reports = () => {
         </div>
       )}
 
-      {/* PAYMENT HISTORY MODAL - Fixed Text Colors */}
+      {/* PAYMENT HISTORY MODAL */}
       {showPaymentHistoryModal && selectedBillForHistory && (
         <div 
           className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50 p-4"
@@ -1271,6 +1277,17 @@ const Reports = () => {
                   <p className="text-sm text-gray-600 mt-1">
                     Bill #{selectedBillForHistory.billNumber} - {selectedBillForHistory.customer || "Walk-in"}
                   </p>
+                  {selectedBillForHistory.status && (
+                    <span className={`inline-block mt-1 text-xs px-2 py-0.5 rounded-full ${
+                      selectedBillForHistory.status === 'completed' ? 'bg-green-100 text-green-700' :
+                      selectedBillForHistory.status === 'partially_paid' ? 'bg-yellow-100 text-yellow-700' :
+                      'bg-gray-100 text-gray-700'
+                    }`}>
+                      {selectedBillForHistory.status === 'completed' ? '✅ Completed' :
+                       selectedBillForHistory.status === 'partially_paid' ? '⚠️ Partially Paid' :
+                       '📋 Pending'}
+                    </span>
+                  )}
                 </div>
                 <button
                   onClick={handlePrintPaymentHistory}
@@ -1287,13 +1304,21 @@ const Reports = () => {
                     <span className="font-semibold text-gray-900">{formatCurrency(selectedBillForHistory.total)}</span>
                   </div>
                   <div className="flex justify-between text-sm">
-                    <span className="text-gray-700">Total Paid:</span>
-                    <span className="font-semibold text-green-600">{formatCurrency(selectedBillForHistory.totalPaid)}</span>
+                    <span className="text-gray-700">Original Paid:</span>
+                    <span className="font-semibold text-blue-600">{formatCurrency(selectedBillForHistory.originalPaid || 0)}</span>
                   </div>
                   <div className="flex justify-between text-sm">
-                    <span className="text-gray-700">Remaining Due:</span>
-                    <span className={`font-semibold ${selectedBillForHistory.remainingDue > 0 ? 'text-red-600' : 'text-green-600'}`}>
-                      {formatCurrency(selectedBillForHistory.remainingDue)}
+                    <span className="text-gray-700">Additional Payments:</span>
+                    <span className="font-semibold text-purple-600">{formatCurrency(selectedBillForHistory.historyPaid || 0)}</span>
+                  </div>
+                  <div className="flex justify-between text-sm pt-2 border-t">
+                    <span className="font-bold text-gray-900">Total Paid:</span>
+                    <span className="font-bold text-green-600">{formatCurrency(selectedBillForHistory.totalPaid || 0)}</span>
+                  </div>
+                  <div className="flex justify-between text-sm">
+                    <span className="font-bold text-gray-900">Remaining Due:</span>
+                    <span className={`font-bold ${selectedBillForHistory.remainingDue > 0.01 ? 'text-red-600' : 'text-green-600'}`}>
+                      {formatCurrency(selectedBillForHistory.remainingDue || 0)}
                     </span>
                   </div>
                 </div>
@@ -1304,27 +1329,48 @@ const Reports = () => {
               {loadingHistory ? (
                 <div className="text-center py-8">
                   <div className="inline-block animate-spin rounded-full h-8 w-8 border-b-2 border-indigo-600"></div>
+                  <p className="mt-2 text-sm text-gray-500">Loading payment history...</p>
                 </div>
               ) : paymentHistory.length > 0 ? (
                 <div className="space-y-3">
                   {paymentHistory.map((payment, index) => (
-                    <div key={index} className="border rounded-lg p-3 bg-gray-50">
+                    <div key={index} className="border rounded-lg p-3 bg-gray-50 hover:bg-gray-100 transition">
                       <div className="flex justify-between items-start">
                         <div className="flex-1">
-                          <div className="font-semibold text-gray-900">
-                            {payment.paymentMethod.toUpperCase()}
+                          <div className="flex items-center gap-2">
+                            <span className="font-semibold text-gray-900">
+                              #{index + 1}
+                            </span>
+                            <span className={`text-xs px-2 py-0.5 rounded-full font-medium ${
+                              payment.paymentMethod === 'cash' ? 'bg-green-100 text-green-700' :
+                              payment.paymentMethod === 'upi' ? 'bg-blue-100 text-blue-700' :
+                              'bg-gray-100 text-gray-700'
+                            }`}>
+                              {payment.paymentMethod.toUpperCase()}
+                            </span>
                           </div>
                           <div className="text-xs text-gray-600 mt-1">
-                            {new Date(payment.date).toLocaleString()}
+                            {new Date(payment.date).toLocaleString('en-IN', {
+                              day: '2-digit',
+                              month: 'short',
+                              year: 'numeric',
+                              hour: '2-digit',
+                              minute: '2-digit'
+                            })}
                           </div>
                           {payment.transactionId && (
                             <div className="text-xs text-gray-600 mt-1">
-                              TXN: {payment.transactionId}
+                              TXN: <span className="font-mono">{payment.transactionId}</span>
                             </div>
                           )}
                           {payment.notes && (
                             <div className="text-xs text-gray-600 mt-1 italic">
-                              {payment.notes}
+                              📝 {payment.notes}
+                            </div>
+                          )}
+                          {payment.recordedBy && payment.recordedBy !== 'system' && (
+                            <div className="text-xs text-gray-500 mt-1">
+                              By: {payment.recordedBy}
                             </div>
                           )}
                         </div>
@@ -1336,10 +1382,10 @@ const Reports = () => {
                             <button
                               onClick={() => handleDeletePayment(index)}
                               disabled={deletingPayment}
-                              className="text-red-500 hover:text-red-700 text-lg font-bold ml-2 disabled:opacity-50"
+                              className="text-red-400 hover:text-red-600 text-sm ml-2 disabled:opacity-50 transition"
                               title="Delete Payment"
                             >
-                              ❌
+                              🗑️
                             </button>
                           )}
                         </div>
@@ -1358,13 +1404,27 @@ const Reports = () => {
               )}
             </div>
             
-            <div className="sticky bottom-0 bg-white p-4 border-t rounded-b-xl">
+            <div className="sticky bottom-0 bg-white p-4 border-t rounded-b-xl flex gap-2">
               <button
                 onClick={() => setShowPaymentHistoryModal(false)}
-                className="w-full px-4 py-2 bg-gray-600 text-white rounded-lg hover:bg-gray-700 transition font-medium"
+                className="flex-1 px-4 py-2 bg-gray-600 text-white rounded-lg hover:bg-gray-700 transition font-medium"
               >
                 Close
               </button>
+              {selectedBillForHistory?.remainingDue > 0.01 && (
+                <button
+                  onClick={() => {
+                    setShowPaymentHistoryModal(false);
+                    const bill = bills.find(b => (b._id || b.id) === (selectedBillForHistory._id || selectedBillForHistory.id));
+                    if (bill) {
+                      handlePayDue(bill);
+                    }
+                  }}
+                  className="px-4 py-2 bg-yellow-500 text-white rounded-lg hover:bg-yellow-600 transition font-medium"
+                >
+                  Pay Due
+                </button>
+              )}
             </div>
           </div>
         </div>
@@ -1374,21 +1434,3 @@ const Reports = () => {
 };
 
 export default Reports;
-
-// ✅ CARD COMPONENT
-const Card = ({ title, value, color }) => {
-  const colors = {
-    blue: "text-blue-600",
-    green: "text-green-600",
-    orange: "text-orange-500"
-  };
-
-  return (
-    <div className="bg-white p-3 rounded-lg shadow">
-      <div className="text-xs text-gray-500">{title}</div>
-      <div className={`text-lg font-bold ${colors[color]}`}>
-        {formatCurrency(value)}
-      </div>
-    </div>
-  );
-};

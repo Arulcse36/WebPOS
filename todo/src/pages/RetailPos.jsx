@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useMemo, useCallback, useRef, forwardRef, useImperativeHandle } from "react";
-import { useParams, useNavigate } from "react-router-dom";
+import { useParams, useNavigate, useLocation } from "react-router-dom";
 import axios from "axios";
 
 import useDebounce from '../hooks/useDebounce';
@@ -29,7 +29,7 @@ const normalizeBarcodeId = (barcodeDetails) => {
     return String(barcodeDetails._id);
 };
 
-// ProductSearchInput with updated search prioritization and purchase rate display
+// ─── ProductSearchInput Component ────────────────────────────────────────────
 const ProductSearchInput = forwardRef(({ 
     products, 
     barcodes, 
@@ -46,7 +46,7 @@ const ProductSearchInput = forwardRef(({
     const [price, setPrice] = useState(0);
     const [selectedIndex, setSelectedIndex] = useState(-1);
     const [isAdding, setIsAdding] = useState(false);
-    const [showPurchaseRate, setShowPurchaseRate] = useState(true); // Default to true
+    const [showPurchaseRate, setShowPurchaseRate] = useState(true);
     
     const inputRef = useRef(null);
     const resultsRef = useRef(null);
@@ -54,7 +54,6 @@ const ProductSearchInput = forwardRef(({
     const priceInputRef = useRef(null);
     const containerRef = useRef(null);
 
-    // Expose focus method
     useImperativeHandle(ref, () => ({
         focus: () => {
             if (inputRef.current) {
@@ -97,7 +96,6 @@ const ProductSearchInput = forwardRef(({
         return product.retailRate || 0;
     };
 
-    // Helper function to get purchase rate
     const getPurchaseRate = (product, barcode) => {
         if (!product) return 0;
         if (barcode && barcode.purchaseRate) {
@@ -106,7 +104,6 @@ const ProductSearchInput = forwardRef(({
         return product.purchaseRate || 0;
     };
 
-    // Auto-focus on mount
     useEffect(() => {
         setTimeout(() => {
             if (inputRef.current) {
@@ -115,35 +112,33 @@ const ProductSearchInput = forwardRef(({
         }, 100);
     }, []);
 
-    // Updated search logic with priority: Product Code > Barcode > Name
+    // Search effect
     useEffect(() => {
         if (searchTerm.trim().length > 0 && !selectedProduct) {
             const term = searchTerm.trim().toLowerCase();
-
-            // Create sets to track what's been added
-            const seenProductIds = new Set();
+            const seenProductBarcodePairs = new Set();
             let filteredProducts = [];
 
-            // STEP 1: Find exact product code matches (HIGHEST PRIORITY)
+            // FIRST: Check for exact code matches
             const exactCodeMatches = products.filter(p =>
                 p && p.isActive === true &&
                 p.productCode && 
                 p.productCode.toString().toLowerCase() === term
             );
 
-            // Add exact code matches first
             exactCodeMatches.forEach(p => {
-                if (!seenProductIds.has(p._id)) {
+                const key = `${p._id}_code`;
+                if (!seenProductBarcodePairs.has(key)) {
                     filteredProducts.push({
                         ...p,
                         _matchType: 'exact-code',
                         _priority: 1
                     });
-                    seenProductIds.add(p._id);
+                    seenProductBarcodePairs.add(key);
                 }
             });
 
-            // STEP 2: Find partial product code matches (if no exact matches)
+            // SECOND: If no exact code matches, check partial code matches
             if (exactCodeMatches.length === 0) {
                 const partialCodeMatches = products.filter(p =>
                     p && p.isActive === true &&
@@ -152,91 +147,96 @@ const ProductSearchInput = forwardRef(({
                 );
 
                 partialCodeMatches.forEach(p => {
-                    if (!seenProductIds.has(p._id)) {
+                    const key = `${p._id}_code`;
+                    if (!seenProductBarcodePairs.has(key)) {
                         filteredProducts.push({
                             ...p,
                             _matchType: 'partial-code',
                             _priority: 2
                         });
-                        seenProductIds.add(p._id);
+                        seenProductBarcodePairs.add(key);
                     }
                 });
             }
 
-            // STEP 3: Find barcode matches (SECOND PRIORITY)
-            // Only if no product code matches were found
-            if (exactCodeMatches.length === 0) {
-                const matchingBarcodes = barcodes.filter(b => 
-                    b && b.isActive !== false &&
-                    b.barcode && b.barcode.toString().toLowerCase().includes(term)
-                );
+            // THIRD: Check barcode matches
+            const matchingBarcodes = barcodes.filter(b => 
+                b && b.isActive !== false &&
+                b.barcode && b.barcode.toString().toLowerCase().includes(term)
+            );
 
-                // Exact barcode matches
-                const exactBarcodeMatches = matchingBarcodes.filter(b => 
-                    b.barcode.toString().toLowerCase() === term
-                );
+            matchingBarcodes.sort((a, b) => {
+                const aExact = a.barcode.toString().toLowerCase() === term;
+                const bExact = b.barcode.toString().toLowerCase() === term;
+                if (aExact && !bExact) return -1;
+                if (!aExact && bExact) return 1;
+                return 0;
+            });
 
-                // Add exact barcode matches
-                exactBarcodeMatches.forEach(b => {
-                    const productId = b.productId?._id || b.productId;
-                    if (!seenProductIds.has(productId)) {
-                        const product = products.find(p => p._id === productId);
-                        if (product && product.isActive === true) {
-                            filteredProducts.push({
-                                ...product,
-                                _matchedBarcode: b,
-                                _matchType: 'exact-barcode',
-                                _priority: 3
-                            });
-                            seenProductIds.add(productId);
-                        }
-                    }
-                });
+            matchingBarcodes.forEach((barcode) => {
+                const productId = barcode.productId?._id || barcode.productId;
+                if (!productId) return;
 
-                // If no exact barcode matches, add partial barcode matches
-                if (exactBarcodeMatches.length === 0) {
-                    matchingBarcodes.forEach(b => {
-                        const productId = b.productId?._id || b.productId;
-                        if (!seenProductIds.has(productId)) {
-                            const product = products.find(p => p._id === productId);
-                            if (product && product.isActive === true) {
-                                filteredProducts.push({
-                                    ...product,
-                                    _matchedBarcode: b,
-                                    _matchType: 'partial-barcode',
-                                    _priority: 4
-                                });
-                                seenProductIds.add(productId);
-                            }
-                        }
+                const product = products.find(p => p._id === productId);
+                if (!product || !product.isActive) return;
+
+                const key = `${productId}_${barcode._id}`;
+                
+                if (!seenProductBarcodePairs.has(key)) {
+                    const isExactMatch = barcode.barcode.toString().toLowerCase() === term;
+                    
+                    filteredProducts.push({
+                        ...product,
+                        _matchedBarcode: barcode,
+                        _matchType: isExactMatch ? 'exact-barcode' : 'partial-barcode',
+                        _priority: isExactMatch ? 3 : 4,
+                        _barcodeId: barcode._id,
+                        _barcodeValue: barcode.barcode,
+                        _totalBarcodesForProduct: matchingBarcodes.filter(b => {
+                            const pid = b.productId?._id || b.productId;
+                            return pid === productId;
+                        }).length,
+                        _barcodeIndex: matchingBarcodes.filter(b => {
+                            const pid = b.productId?._id || b.productId;
+                            return pid === productId;
+                        }).findIndex(b => b._id === barcode._id)
                     });
+                    
+                    seenProductBarcodePairs.add(key);
                 }
-            }
+            });
 
-            // STEP 4: Find name matches (THIRD PRIORITY)
-            // Only if no product code matches were found
-            if (exactCodeMatches.length === 0) {
+            // FOURTH: If no exact matches found, check name matches
+            if (exactCodeMatches.length === 0 && matchingBarcodes.length === 0) {
                 const nameMatches = products.filter(p =>
                     p && p.isActive === true && 
                     p.name && p.name.toLowerCase().includes(term)
                 );
 
-                // Check if this product was already added via barcode
                 nameMatches.forEach(p => {
-                    if (!seenProductIds.has(p._id)) {
+                    const key = `${p._id}_name`;
+                    if (!seenProductBarcodePairs.has(key)) {
                         filteredProducts.push({
                             ...p,
                             _matchType: 'name',
                             _priority: 5
                         });
-                        seenProductIds.add(p._id);
+                        seenProductBarcodePairs.add(key);
                     }
                 });
             }
 
-            // Sort results by priority (lower number = higher priority)
-            filteredProducts.sort((a, b) => (a._priority || 99) - (b._priority || 99));
-
+            filteredProducts.sort((a, b) => {
+                if (a._id === b._id) {
+                    if (a._matchType === 'exact-barcode' && b._matchType !== 'exact-barcode') return -1;
+                    if (b._matchType === 'exact-barcode' && a._matchType !== 'exact-barcode') return 1;
+                    if (a._barcodeIndex !== undefined && b._barcodeIndex !== undefined) {
+                        return a._barcodeIndex - b._barcodeIndex;
+                    }
+                }
+                return (a._priority || 99) - (b._priority || 99);
+            });
+            
             setSearchResults(filteredProducts);
             setShowResults(true);
             setSelectedIndex(filteredProducts.length > 0 ? 0 : -1);
@@ -247,7 +247,6 @@ const ProductSearchInput = forwardRef(({
         }
     }, [searchTerm, products, barcodes, selectedProduct]);
 
-    // Handle click outside
     useEffect(() => {
         const handleClickOutside = (event) => {
             if (containerRef.current && !containerRef.current.contains(event.target)) {
@@ -259,7 +258,6 @@ const ProductSearchInput = forwardRef(({
         return () => document.removeEventListener("mousedown", handleClickOutside);
     }, []);
 
-    // Update price when rate type changes or product selected
     useEffect(() => {
         if (selectedProduct) {
             const defaultPrice = getDisplayPrice(selectedProduct, selectedBarcode);
@@ -267,7 +265,6 @@ const ProductSearchInput = forwardRef(({
         }
     }, [rateType, selectedProduct, selectedBarcode]);
 
-    // Focus qty when product is selected
     useEffect(() => {
         if (selectedProduct) {
             setShowResults(false);
@@ -286,7 +283,6 @@ const ProductSearchInput = forwardRef(({
         }
     }, [selectedProduct, rateType, selectedBarcode]);
 
-    // Scroll selected item into view
     useEffect(() => {
         if (selectedIndex >= 0 && showResults) {
             const selectedElement = document.getElementById(`result-item-${selectedIndex}`);
@@ -317,6 +313,11 @@ const ProductSearchInput = forwardRef(({
         }
         if (quantity <= 0) {
             alert("Please enter a valid quantity");
+            qtyInputRef.current?.focus();
+            return;
+        }
+        if (quantity > 1000) {
+            alert("Quantity cannot exceed 1000 units");
             qtyInputRef.current?.focus();
             return;
         }
@@ -354,6 +355,16 @@ const ProductSearchInput = forwardRef(({
         }, 100);
     };
 
+    const handleQuantityChange = (e) => {
+        const value = parseFloat(e.target.value) || 0;
+        if (value > 1000) {
+            alert("Quantity cannot exceed 1000 units");
+            setQuantity(1000);
+            return;
+        }
+        setQuantity(value);
+    };
+
     const handleQuantityKeyDown = (e) => {
         if (e.key === 'Enter') {
             e.preventDefault();
@@ -363,7 +374,14 @@ const ProductSearchInput = forwardRef(({
             }
         } else if (e.key === 'ArrowUp') {
             e.preventDefault();
-            setQuantity(prev => prev + 1);
+            setQuantity(prev => {
+                const newQty = prev + 1;
+                if (newQty > 1000) {
+                    alert("Quantity cannot exceed 1000 units");
+                    return prev;
+                }
+                return newQty;
+            });
         } else if (e.key === 'ArrowDown') {
             e.preventDefault();
             setQuantity(prev => Math.max(0.001, prev - 1));
@@ -395,9 +413,11 @@ const ProductSearchInput = forwardRef(({
                 const newIndex = selectedIndex > 0 ? selectedIndex - 1 : searchResults.length - 1;
                 setSelectedIndex(newIndex);
             }
-            else if (e.key === 'Enter' && selectedIndex >= 0 && searchResults[selectedIndex]) {
+            else if (e.key === 'Enter') {
                 e.preventDefault();
-                handleSelectProduct(searchResults[selectedIndex]);
+                if (selectedIndex >= 0 && searchResults[selectedIndex]) {
+                    handleSelectProduct(searchResults[selectedIndex]);
+                }
             }
         }
         
@@ -407,8 +427,9 @@ const ProductSearchInput = forwardRef(({
                 setTimeout(() => qtyInputRef.current?.focus(), 50);
             } else if (searchResults.length === 1) {
                 handleSelectProduct(searchResults[0]);
-            } else if (searchResults.length > 0 && selectedIndex >= 0 && searchResults[selectedIndex]) {
-                handleSelectProduct(searchResults[selectedIndex]);
+            } else if (searchResults.length > 1) {
+                setShowResults(true);
+                setSelectedIndex(0);
             }
         }
     };
@@ -431,29 +452,19 @@ const ProductSearchInput = forwardRef(({
 
     const getMatchTypeLabel = (matchType) => {
         switch(matchType) {
-            case 'exact-code':
-                return '🔑 Exact Code';
-            case 'partial-code':
-                return '📋 Code';
-            case 'exact-barcode':
-                return '📱 Exact Barcode';
-            case 'partial-barcode':
-                return '📱 Barcode';
-            case 'name':
-                return '📝 Name';
-            default:
-                return '';
+            case 'exact-code': return '🔑 Exact Code';
+            case 'partial-code': return '📋 Code';
+            case 'exact-barcode': return '📱 Exact Barcode';
+            case 'partial-barcode': return '📱 Barcode';
+            case 'name': return '📝 Name';
+            default: return '';
         }
     };
 
     return (
-        <div 
-            ref={containerRef} 
-            className="bg-white rounded-2xl shadow-lg border border-gray-100 overflow-visible relative"
-        >
+        <div ref={containerRef} className="bg-white rounded-2xl shadow-lg border border-gray-100 overflow-visible relative">
             <div className="p-4 relative">
                 <div className="flex items-end gap-3">
-                    {/* Search Field */}
                     <div className="relative flex-[2] min-w-[250px]">
                         <label className="block text-xs font-medium text-gray-600 mb-1.5">
                             🔍 Search Product
@@ -500,140 +511,148 @@ const ProductSearchInput = forwardRef(({
                             )}
                         </div>
 
-{showResults && searchResults.length > 0 && !selectedProduct && (
-    <div 
-        ref={resultsRef}
-        className="absolute z-50 left-0 right-0 mt-2 bg-white border border-gray-200 rounded-xl shadow-2xl max-h-[400px] overflow-y-auto"
-        style={{
-            minWidth: '100%',
-            width: 'auto',
-            position: 'absolute',
-            top: '100%',
-            left: 0,
-            right: 0,
-        }}
-    >
-        <div className="sticky top-0 bg-gray-50 px-4 py-2 border-b border-gray-200 text-xs text-gray-500 font-medium z-10 flex justify-between items-center">
-            <span>{searchResults.length} product{searchResults.length > 1 ? 's' : ''} found</span>
-            <div className="flex items-center gap-3">
-                <label className="flex items-center gap-1.5 cursor-pointer select-none">
-                    <input
-                        type="checkbox"
-                        checked={showPurchaseRate}
-                        onChange={(e) => setShowPurchaseRate(e.target.checked)}
-                        className="w-3.5 h-3.5 text-indigo-600 rounded focus:ring-indigo-500"
-                    />
-                    <span className="text-[10px] text-gray-600 font-medium">Show Cost</span>
-                </label>
-                <span className="text-xs text-indigo-600 font-normal">
-                    Priority: Code → Barcode → Name
-                </span>
-            </div>
-        </div>
-        {searchResults.map((product, idx) => {
-            const isBarcodeMatch = product._matchType && product._matchType.includes('barcode');
-            const isCodeMatch = product._matchType && product._matchType.includes('code');
-            const matchedBarcode = product._matchedBarcode;
-            const purchaseRate = getPurchaseRate(product, matchedBarcode);
-            const displayPrice = getDisplayPrice(product, matchedBarcode);
-            const profit = purchaseRate > 0 ? displayPrice - purchaseRate : null;
-            const profitMargin = purchaseRate > 0 && displayPrice > 0 ? ((profit / displayPrice) * 100).toFixed(1) : null;
-            
-            return (
-                <button
-                    id={`result-item-${idx}`}
-                    key={product._id || idx}
-                    onClick={() => handleSelectProduct(product)}
-                    onMouseEnter={() => setSelectedIndex(idx)}
-                    className={`w-full text-left p-3 transition-all duration-150 border-b border-gray-100 last:border-0 ${
-                        selectedIndex === idx 
-                            ? 'bg-indigo-50 border-l-4 border-l-indigo-500' 
-                            : 'hover:bg-gray-50'
-                    }`}
-                >
-                    <div className="flex justify-between items-start">
-                        <div className="flex-1 min-w-0">
-                            <div className="font-semibold text-gray-900 text-sm truncate">
-                                {safeString(product.name)}
-                                {/* Show match type badges */}
-                               
+                        {showResults && searchResults.length > 0 && !selectedProduct && (
+                            <div 
+                                ref={resultsRef}
+                                className="absolute z-50 left-0 right-0 mt-2 bg-white border border-gray-200 rounded-xl shadow-2xl max-h-[400px] overflow-y-auto"
+                                style={{
+                                    minWidth: '100%',
+                                    width: 'auto',
+                                    position: 'absolute',
+                                    top: '100%',
+                                    left: 0,
+                                    right: 0,
+                                }}
+                            >
+                                <div className="sticky top-0 bg-gray-50 px-4 py-2 border-b border-gray-200 text-xs text-gray-500 font-medium z-10 flex justify-between items-center">
+                                    <span>{searchResults.length} product{searchResults.length > 1 ? 's' : ''} found</span>
+                                    <div className="flex items-center gap-3">
+                                        <label className="flex items-center gap-1.5 cursor-pointer select-none">
+                                            <input
+                                                type="checkbox"
+                                                checked={showPurchaseRate}
+                                                onChange={(e) => setShowPurchaseRate(e.target.checked)}
+                                                className="w-3.5 h-3.5 text-indigo-600 rounded focus:ring-indigo-500"
+                                            />
+                                            <span className="text-[10px] text-gray-600 font-medium">Show Cost</span>
+                                        </label>
+                                        <span className="text-xs text-indigo-600 font-normal">
+                                            Priority: Code → Barcode → Name
+                                        </span>
+                                    </div>
+                                </div>
+                                {searchResults.map((product, idx) => {
+                                    const isBarcodeMatch = product._matchType && product._matchType.includes('barcode');
+                                    const isCodeMatch = product._matchType && product._matchType.includes('code');
+                                    const matchedBarcode = product._matchedBarcode;
+                                    const purchaseRate = getPurchaseRate(product, matchedBarcode);
+                                    const displayPrice = getDisplayPrice(product, matchedBarcode);
+                                    const profit = purchaseRate > 0 ? displayPrice - purchaseRate : null;
+                                    const totalBarcodesForProduct = product._totalBarcodesForProduct || 1;
+                                    const barcodeIndex = product._barcodeIndex !== undefined ? product._barcodeIndex + 1 : 0;
+                                    const hasMultipleBarcodes = totalBarcodesForProduct > 1;
+                                    
+                                    return (
+                                        <button
+                                            id={`result-item-${idx}`}
+                                            key={`${product._id}_${matchedBarcode?._id || idx}_${idx}`}
+                                            onClick={() => handleSelectProduct(product)}
+                                            onMouseEnter={() => setSelectedIndex(idx)}
+                                            className={`w-full text-left p-3 transition-all duration-150 border-b border-gray-100 last:border-0 ${
+                                                selectedIndex === idx 
+                                                    ? 'bg-indigo-50 border-l-4 border-l-indigo-500' 
+                                                    : 'hover:bg-gray-50'
+                                            }`}
+                                        >
+                                            <div className="flex justify-between items-start">
+                                                <div className="flex-1 min-w-0">
+                                                    <div className="font-semibold text-gray-900 text-sm truncate flex items-center gap-2">
+                                                        {safeString(product.name)}
+                                                        {hasMultipleBarcodes && (
+                                                            <span className="inline-flex items-center gap-1 px-2 py-0.5 bg-indigo-100 text-indigo-700 rounded-full text-[10px] font-medium">
+                                                                📱 {barcodeIndex}/{totalBarcodesForProduct}
+                                                            </span>
+                                                        )}
+                                                    </div>
+                                                    <div className="flex flex-wrap gap-1.5 mt-1">
+                                                        {product.productCode && (
+                                                            <span className={`text-xs px-2 py-0.5 rounded-full font-mono ${
+                                                                isCodeMatch 
+                                                                    ? 'bg-blue-100 text-blue-700 font-semibold' 
+                                                                    : 'bg-gray-100 text-gray-500'
+                                                            }`}>
+                                                                <span className="mr-1">🔑</span>
+                                                                {safeString(product.productCode)}
+                                                                {isCodeMatch && ' ★'}
+                                                            </span>
+                                                        )}
+                                                        {matchedBarcode && matchedBarcode.barcode && (
+                                                            <span className={`text-xs px-2 py-0.5 rounded-full font-mono ${
+                                                                isBarcodeMatch 
+                                                                    ? 'bg-indigo-100 text-indigo-600 font-semibold' 
+                                                                    : 'bg-gray-100 text-gray-500'
+                                                            }`}>
+                                                                <span className="mr-1">📱</span>
+                                                                {safeString(matchedBarcode.barcode)}
+                                                                {isBarcodeMatch && ' ★'}
+                                                                {matchedBarcode.expiryDate && (
+                                                                    <span className="ml-1 text-gray-400">
+                                                                        (Exp: {new Date(matchedBarcode.expiryDate).toLocaleDateString()})
+                                                                    </span>
+                                                                )}
+                                                            </span>
+                                                        )}
+                                                        <span className="text-xs text-gray-500 bg-gray-100 px-2 py-0.5 rounded-full">
+                                                            {getUOMDisplay(product)}
+                                                        </span>
+                                                        {rateType === 'wholesale' && product.wholesaleRate && (
+                                                            <span className="text-xs text-purple-600 bg-purple-100 px-2 py-0.5 rounded-full">
+                                                                WS
+                                                            </span>
+                                                        )}
+                                                        {showPurchaseRate && purchaseRate > 0 && (
+                                                            <span className={`text-xs px-2 py-0.5 rounded-full ${
+                                                                profit !== null && profit >= 0 
+                                                                    ? 'bg-green-100 text-green-700' 
+                                                                    : profit !== null && profit < 0
+                                                                    ? 'bg-red-100 text-red-700'
+                                                                    : 'bg-orange-100 text-orange-700'
+                                                            }`}>
+                                                                Cost: {formatCurrency(purchaseRate)}
+                                                            </span>
+                                                        )}
+                                                    </div>
+                                                    <div className="text-[10px] text-gray-400 mt-0.5">
+                                                        {getMatchTypeLabel(product._matchType)}
+                                                        {hasMultipleBarcodes && (
+                                                            <span className="ml-2 text-indigo-600 font-medium">
+                                                                ⚡ Select barcode option {barcodeIndex} of {totalBarcodesForProduct}
+                                                            </span>
+                                                        )}
+                                                    </div>
+                                                </div>
+                                                <div className="text-right ml-3 flex-shrink-0">
+                                                    <div className="text-indigo-700 font-bold text-sm">
+                                                        {formatCurrency(displayPrice)}
+                                                    </div>
+                                                    {hasMultipleBarcodes && (
+                                                        <div className="text-[10px] text-indigo-600 font-medium">
+                                                            Click to select
+                                                        </div>
+                                                    )}
+                                                    {isBarcodeMatch && !hasMultipleBarcodes && (
+                                                        <div className="text-[10px] text-indigo-600 font-medium">Barcode match!</div>
+                                                    )}
+                                                    {isCodeMatch && (
+                                                        <div className="text-[10px] text-blue-600 font-medium">Code match!</div>
+                                                    )}
+                                                </div>
+                                            </div>
+                                        </button>
+                                    );
+                                })}
                             </div>
-                            <div className="flex flex-wrap gap-1.5 mt-1">
-                                {/* Show product code with icon at the front */}
-                                {product.productCode && (
-                                    <span className={`text-xs px-2 py-0.5 rounded-full font-mono ${
-                                        isCodeMatch 
-                                            ? 'bg-blue-100 text-blue-700 font-semibold' 
-                                            : 'bg-gray-100 text-gray-500'
-                                    }`}>
-                                        <span className="mr-1">🔑</span>
-                                        {safeString(product.productCode)}
-                                        {isCodeMatch && ' ★'}
-                                    </span>
-                                )}
-                                {/* Show barcode with icon at the front */}
-                                {matchedBarcode && matchedBarcode.barcode && (
-                                    <span className={`text-xs px-2 py-0.5 rounded-full font-mono ${
-                                        isBarcodeMatch 
-                                            ? 'bg-indigo-100 text-indigo-600 font-semibold' 
-                                            : 'bg-gray-100 text-gray-500'
-                                    }`}>
-                                        <span className="mr-1">📱</span>
-                                        {safeString(matchedBarcode.barcode)}
-                                        {isBarcodeMatch && ' ★'}
-                                        {matchedBarcode.expiryDate && (
-                                            <span className="ml-1 text-gray-400">
-                                                (Exp: {new Date(matchedBarcode.expiryDate).toLocaleDateString()})
-                                            </span>
-                                        )}
-                                    </span>
-                                )}
-                                {/* Show UOM */}
-                                <span className="text-xs text-gray-500 bg-gray-100 px-2 py-0.5 rounded-full">
-                                    {getUOMDisplay(product)}
-                                </span>
-                                {/* Show wholesale badge if applicable */}
-                                {rateType === 'wholesale' && product.wholesaleRate && (
-                                    <span className="text-xs text-purple-600 bg-purple-100 px-2 py-0.5 rounded-full">
-                                        WS
-                                    </span>
-                                )}
-                                {/* Show purchase rate badge */}
-                                {showPurchaseRate && purchaseRate > 0 && (
-                                    <span className={`text-xs px-2 py-0.5 rounded-full ${
-                                        profit !== null && profit >= 0 
-                                            ? 'bg-green-100 text-green-700' 
-                                            : profit !== null && profit < 0
-                                            ? 'bg-red-100 text-red-700'
-                                            : 'bg-orange-100 text-orange-700'
-                                    }`}>
-                                        Cost: {formatCurrency(purchaseRate)}
-                                       
-                                    </span>
-                                )}
-                            </div>
-                            {/* Show match type label */}
-                            <div className="text-[10px] text-gray-400 mt-0.5">
-                                {getMatchTypeLabel(product._matchType)}
-                            </div>
-                        </div>
-                        <div className="text-right ml-3 flex-shrink-0">
-                            <div className="text-indigo-700 font-bold text-sm">
-                                {formatCurrency(displayPrice)}
-                            </div>
-                            {isCodeMatch && (
-                                <div className="text-[10px] text-blue-600 font-medium">Code match!</div>
-                            )}
-                            {isBarcodeMatch && !isCodeMatch && (
-                                <div className="text-[10px] text-indigo-600 font-medium">Barcode match!</div>
-                            )}
-                        </div>
-                    </div>
-                </button>
-            );
-        })}
-    </div>
-)}
+                        )}
                         {showResults && searchResults.length === 0 && searchTerm.trim().length > 0 && !selectedProduct && (
                             <div className="absolute z-50 left-0 right-0 mt-2 bg-white border border-gray-200 rounded-xl shadow-xl p-4 text-center">
                                 <div className="text-3xl mb-1">🔍</div>
@@ -643,12 +662,11 @@ const ProductSearchInput = forwardRef(({
                         )}
                     </div>
 
-                    {/* Quantity Field */}
                     <div className="w-[100px] flex-shrink-0">
                         <label className="block text-xs font-medium text-gray-600 mb-1.5">
                             📦 Qty
                             {selectedProduct && (
-                                <span className="ml-1 text-[10px] text-gray-400">({getUOMDisplay(selectedProduct)})</span>
+                                <span className="ml-1 text-[10px] text-gray-400">(max 1000)</span>
                             )}
                         </label>
                         <input
@@ -656,8 +674,9 @@ const ProductSearchInput = forwardRef(({
                             type="number"
                             step="0.001"
                             min="0.001"
+                            max="1000"
                             value={quantity}
-                            onChange={(e) => setQuantity(parseFloat(e.target.value) || 0)}
+                            onChange={handleQuantityChange}
                             onKeyDown={handleQuantityKeyDown}
                             className={`w-full p-2 border-2 rounded-lg focus:ring-2 outline-none text-sm font-semibold text-gray-900 text-center transition-all duration-200 h-[44px] ${
                                 selectedProduct 
@@ -669,7 +688,6 @@ const ProductSearchInput = forwardRef(({
                         />
                     </div>
 
-                    {/* Rate Field */}
                     <div className="w-[120px] flex-shrink-0">
                         <label className="block text-xs font-medium text-gray-600 mb-1.5">
                             💰 Rate (₹)
@@ -695,15 +713,11 @@ const ProductSearchInput = forwardRef(({
                         />
                     </div>
 
-                    {/* Total Field */}
                     <div className="w-[110px] flex-shrink-0">
                         <label className="block text-xs font-medium text-gray-600 mb-1.5">
                             💵 Total
                         </label>
-                        <div 
-                            className="w-full cursor-pointer"
-                            onClick={handleAdd}
-                        >
+                        <div className="w-full cursor-pointer" onClick={handleAdd}>
                             <div className={`w-full p-2 rounded-lg text-center transition-all duration-200 h-[44px] flex items-center justify-center ${
                                 selectedProduct && !isAdding
                                     ? 'bg-indigo-600 hover:bg-indigo-700 border-2 border-indigo-600 cursor-pointer' 
@@ -723,7 +737,6 @@ const ProductSearchInput = forwardRef(({
                     </div>
                 </div>
 
-                {/* Keyboard Shortcuts */}
                 <div className="mt-3 p-2 bg-gray-50 rounded-lg border border-gray-200/60">
                     <div className="flex flex-wrap justify-center items-center gap-3 text-[10px] text-gray-500">
                         <span className="flex items-center gap-1">
@@ -764,7 +777,6 @@ const CartGrid = ({ items, onUpdateQuantity, onRemoveItem, onEditPrice }) => {
     const tableContainerRef = useRef(null);
     const prevItemsLength = useRef(items?.length || 0);
 
-    // Auto-scroll to the last item when new items are added
     useEffect(() => {
         const currentLength = items?.length || 0;
         if (currentLength > prevItemsLength.current && tableContainerRef.current) {
@@ -776,30 +788,24 @@ const CartGrid = ({ items, onUpdateQuantity, onRemoveItem, onEditPrice }) => {
         prevItemsLength.current = currentLength;
     }, [items]);
 
-    // Group items by product and barcode (for display only — every
-    // underlying cart line still keeps its own unique `id`).
     const groupedItems = useMemo(() => {
         if (!items || items.length === 0) return [];
         
         const groups = new Map();
         
         items.forEach((item, index) => {
-            // Create a unique key: productId + barcodeId (or 'no-barcode')
             const barcodeId = normalizeBarcodeId(item.barcodeDetails) || 'no-barcode';
             const key = `${item.product}_${barcodeId}`;
             
             if (groups.has(key)) {
                 const existing = groups.get(key);
-                // Merge quantities
                 const newQty = roundToTwoDecimals((existing.qty || 0) + (item.qty || 0));
                 const newTotal = roundToTwoDecimals((existing.price || 0) * newQty);
                 groups.set(key, {
                     ...existing,
                     qty: newQty,
                     total: newTotal,
-                    // Keep the barcode details from the first item
                     barcodeDetails: existing.barcodeDetails || item.barcodeDetails,
-                    // Keep track of all items in this group
                     _items: [...(existing._items || []), item],
                     _itemIds: [...(existing._itemIds || []), item.id],
                     _originalIndexes: [...(existing._originalIndexes || []), index]
@@ -817,12 +823,9 @@ const CartGrid = ({ items, onUpdateQuantity, onRemoveItem, onEditPrice }) => {
         return Array.from(groups.values());
     }, [items]);
 
-    // Update grouped item quantity — adjusts a single underlying cart
-    // line (by its unique id) by the requested delta.
     const handleGroupUpdate = useCallback((groupKey, newQty) => {
         const roundedQty = Math.round(newQty * 1000) / 1000;
         
-        // Find the group
         const group = groupedItems.find(g => {
             const barcodeId = normalizeBarcodeId(g.barcodeDetails) || 'no-barcode';
             return `${g.product}_${barcodeId}` === groupKey;
@@ -831,36 +834,28 @@ const CartGrid = ({ items, onUpdateQuantity, onRemoveItem, onEditPrice }) => {
         if (!group || !group._items || group._items.length === 0) return;
         
         if (roundedQty <= 0) {
-            // Remove all items in this group — by unique id, so sibling
-            // groups (e.g. the non-barcoded line of the same product)
-            // are never touched.
             group._items.forEach(item => {
                 onRemoveItem(item.id);
             });
             return;
         }
         
-        // Calculate the difference
         const currentTotalQty = group._items.reduce((sum, item) => sum + (item.qty || 0), 0);
         const diff = roundedQty - currentTotalQty;
         
         if (diff !== 0) {
-            // Update the first item by the difference — by unique id
             const firstItem = group._items[0];
             const newItemQty = Math.max(0, (firstItem.qty || 0) + diff);
             onUpdateQuantity(firstItem.id, newItemQty);
         }
     }, [groupedItems, onUpdateQuantity, onRemoveItem]);
 
-    // Remove entire group — removes only the exact cart lines belonging
-    // to this group, by their unique ids.
     const handleRemoveGroup = useCallback((groupKey) => {
         const group = groupedItems.find(g => {
             const barcodeId = normalizeBarcodeId(g.barcodeDetails) || 'no-barcode';
             return `${g.product}_${barcodeId}` === groupKey;
         });
         if (group && group._items) {
-            // Remove each item individually, by its unique id
             group._items.forEach(item => {
                 onRemoveItem(item.id);
             });
@@ -976,9 +971,6 @@ const CartGrid = ({ items, onUpdateQuantity, onRemoveItem, onEditPrice }) => {
                                                 )}
                                             </div>
                                         )}
-                                        <div className="text-[10px] text-gray-400 mt-0.5">
-                                            UOM: {safeString(item.uom || 'NOS')}
-                                        </div>
                                     </td>
                                     <td className="px-3 py-2">
                                         <div className="flex flex-col items-center gap-0.5">
@@ -1056,7 +1048,18 @@ const CartGrid = ({ items, onUpdateQuantity, onRemoveItem, onEditPrice }) => {
 // ─── Main RetailPos Component ─────────────────────────────────────────────────
 const RetailPos = () => {
     const { id: billId } = useParams();
+    const location = useLocation();
     const navigate = useNavigate();
+    
+    // ─── Mode State ────────────────────────────────────────────────────────────
+    const [mode, setMode] = useState('sale'); // 'sale' | 'estimate'
+    
+    // ─── Estimate Conversion State ────────────────────────────────────────────
+    const [estimateId, setEstimateId] = useState(null);
+    const [isEstimateConversion, setIsEstimateConversion] = useState(false);
+    const [convertingEstimateNumber, setConvertingEstimateNumber] = useState('');
+    const [isEstimateEditMode, setIsEstimateEditMode] = useState(false);
+    
     const [isEditMode, setIsEditMode] = useState(false);
     const [billNumber, setBillNumber] = useState("");
 
@@ -1114,6 +1117,7 @@ const RetailPos = () => {
         return selectedCustomer !== null && selectedCustomer._id;
     }, [selectedCustomer]);
 
+    // ─── Helper Functions ──────────────────────────────────────────────────────
     const getUOMDisplay = useCallback((product) => {
         if (!product) return 'NOS';
         return extractUOMName(product.uom);
@@ -1132,6 +1136,51 @@ const RetailPos = () => {
         }
     }, [companyId]);
 
+    // ─── Fetch Functions ──────────────────────────────────────────────────────
+    const fetchCustomers = useCallback(async () => {
+        if (!companyId) return;
+        setCustomerLoading(true);
+        try {
+            const res = await axios.get(`${API}/customers?companyId=${companyId}`, { timeout: 8000 });
+            setCustomers(res.data);
+        } catch (error) {
+            console.error("Fetch customers error:", error);
+        } finally {
+            setCustomerLoading(false);
+        }
+    }, [companyId]);
+
+    const fetchData = useCallback(async () => {
+        if (!companyId) return;
+        setLoading(true);
+        try {
+            const [productsRes, barcodesRes] = await Promise.all([
+                axios.get(`${API}/products?companyId=${companyId}`, { timeout: 8000 }),
+                axios.get(`${API}/barcodes`, {
+                    params: {
+                        companyId,
+                        isActive: true,
+                        limit: 10000
+                    },
+                    timeout: 8000
+                })
+            ]);
+            
+            const activeProducts = productsRes.data.filter(product => product.isActive === true);
+            setProducts(activeProducts);
+            setBarcodes(barcodesRes.data.data || []);
+            
+            console.log('Products loaded:', activeProducts.length);
+            console.log('Barcodes loaded:', barcodesRes.data.data?.length);
+        } catch (error) {
+            console.error("Fetch error:", error);
+            alert("Failed to fetch data. Please check your connection.");
+        } finally {
+            setLoading(false);
+        }
+    }, [companyId]);
+
+    // ─── Cart Calculations ──────────────────────────────────────────────────
     const totalItemCount = useMemo(() => {
         if (!cart || cart.length === 0) return 0;
         const sum = cart.reduce((sum, i) => {
@@ -1157,10 +1206,7 @@ const RetailPos = () => {
         return roundToTwoDecimals(finalTotal);
     }, [subtotal, discountAmount]);
 
-    // Removes exactly one cart line, identified by its unique `id`.
-    // Never matches by product id alone, so lines sharing a product
-    // (barcoded vs non-barcoded, or different barcodes) are never
-    // confused with one another.
+    // ─── Cart Operations ──────────────────────────────────────────────────
     const removeItem = useCallback((lineId) => {
         setCart(prev => {
             if (!prev || !Array.isArray(prev)) return [];
@@ -1168,8 +1214,6 @@ const RetailPos = () => {
         });
     }, []);
 
-    // Updates the quantity of exactly one cart line, identified by its
-    // unique `id`.
     const updateQty = useCallback((lineId, newQty) => {
         const roundedQty = Math.round(newQty * 1000) / 1000;
 
@@ -1216,13 +1260,11 @@ const RetailPos = () => {
         const uom = getUOMDisplay(freshProduct || product);
         const productId = product._id;
         
-        // Check if we already have this product with the same barcode in cart
         const barcodeId = normalizeBarcodeId(product.barcodeDetails);
         
         setCart(prev => {
             const currentCart = Array.isArray(prev) ? prev : [];
             
-            // Find existing item with same product and same barcode
             const existingIndex = currentCart.findIndex(i => {
                 const itemBarcodeId = normalizeBarcodeId(i.barcodeDetails);
                 return i && i.product === productId && itemBarcodeId === barcodeId;
@@ -1242,7 +1284,6 @@ const RetailPos = () => {
                     name: productName,
                     isPriceEdited: customPrice !== null,
                     barcodeDetails: product.barcodeDetails || null
-                    // id is preserved from `existing` via the spread above
                 };
                 return updatedCart;
             } else {
@@ -1267,130 +1308,222 @@ const RetailPos = () => {
         setRateType(type);
     }, [rateType]);
 
-    // Load bill for edit
+    // ─── Check URL for Mode and Estimate ID ──────────────────────────────────
     useEffect(() => {
-        const loadBillForEdit = async () => {
-            if (!billId || !companyId) return;
-            
-            setIsEditMode(true);
-            try {
-                const response = await axios.get(`${API}/bills/${billId}`, {
-                    params: { companyId: companyId }
-                });
-                const bill = response.data;
-                
-                setBillNumber(bill.billNumber || bill.id || "N/A");
-                setDiscount(bill.discount || 0);
-                
-                if (bill.rateType) {
-                    setTimeout(() => {
-                        setRateType(bill.rateType);
-                    }, 0);
-                }
-
-                if (bill.billDate) {
-                    const billDateObj = new Date(bill.billDate);
-                    setBillDate(formatForInput(billDateObj));
-                    setCurrentDateTime(formatDateTime(billDateObj));
-                }
-
-                if (bill.customerId) {
-                    setSelectedCustomer({
-                        _id: bill.customerId,
-                        name: bill.customerName || "Customer",
-                        phone: bill.customerPhone || "",
-                        email: bill.customerEmail || "",
-                        address: bill.customerAddress || ""
-                    });
-                }
-
-                const cartItemsWithFreshNames = [];
-                
-                for (const item of (bill.items || [])) {
-                    try {
-                        const freshProduct = await fetchProductDetails(item.productId);
-                        
-                        // Check if this item has barcode info
-                        let barcodeDetails = null;
-                        if (item.barcodeId) {
-                            try {
-                                const barcodeRes = await axios.get(`${API}/barcodes/${item.barcodeId}`, {
-                                    params: { companyId }
-                                });
-                                barcodeDetails = barcodeRes.data;
-                            } catch (barcodeError) {
-                                console.error('Error fetching barcode:', barcodeError);
-                            }
-                        }
-                        
-                        if (freshProduct) {
-                            cartItemsWithFreshNames.push({
-                                id: makeCartLineId(),
-                                product: item.productId,
-                                name: freshProduct.name || "Product",
-                                price: roundToTwoDecimals(item.price || 0),
-                                qty: item.quantity || 0,
-                                total: roundToTwoDecimals((item.quantity || 0) * (item.price || 0)),
-                                uom: extractUOMName(freshProduct.uom),
-                                isPriceEdited: true,
-                                barcodeDetails: barcodeDetails || null
-                            });
-                        } else {
-                            cartItemsWithFreshNames.push({
-                                id: makeCartLineId(),
-                                product: item.productId,
-                                name: item.productName || item.name || "Product",
-                                price: roundToTwoDecimals(item.price || 0),
-                                qty: item.quantity || 0,
-                                total: roundToTwoDecimals((item.quantity || 0) * (item.price || 0)),
-                                uom: extractUOMName(item.uom),
-                                isPriceEdited: true,
-                                barcodeDetails: barcodeDetails || null
-                            });
-                        }
-                    } catch (error) {
-                        console.error(`Error fetching product ${item.productId}:`, error);
-                        cartItemsWithFreshNames.push({
-                            id: makeCartLineId(),
-                            product: item.productId,
-                            name: item.productName || item.name || "Product",
-                            price: roundToTwoDecimals(item.price || 0),
-                            qty: item.quantity || 0,
-                            total: roundToTwoDecimals((item.quantity || 0) * (item.price || 0)),
-                            uom: extractUOMName(item.uom),
-                            isPriceEdited: true,
-                            barcodeDetails: null
-                        });
-                    }
-                }
-                
-                setCart(cartItemsWithFreshNames);
-                
-            } catch (error) {
-                console.error("Error loading bill:", error);
-                alert("Failed to load bill for editing");
-                navigate('/reports');
-            }
-        };
-
-        if (companyId && billId) {
-            loadBillForEdit();
+        const params = new URLSearchParams(location.search);
+        const modeParam = params.get('mode');
+        const estId = params.get('estimateId');
+        const editEstimate = params.get('editEstimate');
+        
+        if (modeParam === 'estimate' && !estId) {
+            setMode('estimate');
+            setIsEstimateConversion(false);
+            setIsEstimateEditMode(false);
+            setEstimateId(null);
         }
-    }, [billId, navigate, companyId, fetchProductDetails]);
+        
+        if (estId) {
+            setEstimateId(estId);
+            setIsEstimateConversion(true);
+            setIsEstimateEditMode(editEstimate === 'true');
+            setMode('sale');
+        }
+    }, [location.search]);
 
-    const processCheckout = useCallback(async (paymentData) => {
-        if (isSubmittingRef.current) {
+    // ─── Load Estimate for Conversion/Editing ──────────────────────────────
+    const loadEstimateForConversion = useCallback(async (estId) => {
+        if (!companyId || !estId) return;
+        
+        setLoading(true);
+        try {
+            const res = await axios.get(`${API}/estimates/${estId}`, {
+                params: { companyId }
+            });
+            
+            const estimate = res.data;
+            setConvertingEstimateNumber(estimate.estimateNumber);
+            
+            if (estimate.customerId) {
+                setSelectedCustomer({
+                    _id: estimate.customerId,
+                    name: estimate.customerName,
+                    phone: estimate.customerPhone || "",
+                    email: estimate.customerEmail || "",
+                    address: estimate.customerAddress || ""
+                });
+            }
+            
+            setDiscount(estimate.discount || 0);
+            
+            if (estimate.rateType) {
+                setRateType(estimate.rateType);
+            }
+            
+            if (estimate.estimateDate) {
+                const dateObj = new Date(estimate.estimateDate);
+                setBillDate(formatForInput(dateObj));
+                setCurrentDateTime(formatDateTime(dateObj));
+            }
+            
+            const cartItems = estimate.items.map(item => ({
+                id: makeCartLineId(),
+                product: item.productId,
+                name: item.productName,
+                price: roundToTwoDecimals(item.price),
+                qty: item.quantity,
+                total: roundToTwoDecimals(item.price * item.quantity),
+                uom: item.uom || 'NOS',
+                isPriceEdited: true,
+                barcodeDetails: item.barcodeDetails || null
+            }));
+            
+            setCart(cartItems);
+            
+            if (isEstimateEditMode) {
+                alert(`✏️ Editing Estimate #${estimate.estimateNumber}\n\nMake your changes and complete the sale to update.`);
+            } else {
+                alert(`✅ Estimate #${estimate.estimateNumber} loaded for conversion!\n\nPlease review the items and complete the sale.`);
+            }
+            
+            setTimeout(() => {
+                if (productSearchRef.current) {
+                    productSearchRef.current.focus();
+                }
+            }, 500);
+            
+        } catch (error) {
+            console.error("Error loading estimate:", error);
+            alert("Failed to load estimate. Please try again.");
+            const params = new URLSearchParams(location.search);
+            params.delete('estimateId');
+            params.delete('editEstimate');
+            navigate(`${location.pathname}${params.toString() ? '?' + params.toString() : ''}`, { replace: true });
+            setIsEstimateConversion(false);
+            setEstimateId(null);
+            setIsEstimateEditMode(false);
+        } finally {
+            setLoading(false);
+        }
+    }, [companyId, isEstimateEditMode, location.search, navigate]);
+
+    // ─── Load estimate when companyId and estimateId are available ──────────
+    useEffect(() => {
+        if (companyId && estimateId && isEstimateConversion) {
+            loadEstimateForConversion(estimateId);
+        }
+    }, [companyId, estimateId, isEstimateConversion, loadEstimateForConversion]);
+
+    // ─── Mode Change Handler ──────────────────────────────────────────────────
+    const handleModeChange = useCallback((newMode) => {
+        if (isEstimateConversion) {
+            alert("Cannot switch modes while converting an estimate.");
+            return;
+        }
+        if (newMode === mode) return;
+        setMode(newMode);
+    }, [mode, isEstimateConversion]);
+
+    // ─── Cancel Edit Handler ──────────────────────────────────────────────────
+    const handleCancelEdit = useCallback(() => {
+        if (window.confirm("Are you sure you want to cancel editing this bill? Changes will be lost.")) {
+            setIsEditMode(false);
+            setBillNumber("");
+            setCart([]);
+            setDiscount(0);
+            setSelectedCustomer(null);
+            navigate('/reports');
+        }
+    }, [navigate]);
+
+    // ─── Create/Update Estimate Handler ──────────────────────────────────────
+    const handleCreateEstimate = useCallback(async () => {
+        if (isSubmittingRef.current || checkoutLoading) {
             console.log("⚠️ Submission already in progress");
-            return false;
+            return;
         }
 
         if (!cart || cart.length === 0) {
-            alert("Cart is empty!");
-            return false;
+            alert("Cart is empty! Please add items to create an estimate.");
+            return;
         }
 
-        isSubmittingRef.current = true;
+        if (isEstimateEditMode && estimateId) {
+            setActivePaymentMethod('estimate');
+            setCheckoutLoading(true);
+            isSubmittingRef.current = true;
+
+            try {
+                const payload = {
+                    companyId: companyId,
+                    items: cart.map(i => ({
+                        productId: i.product,
+                        productName: i.name,
+                        quantity: i.qty,
+                        price: roundToTwoDecimals(i.price),
+                        uom: i.uom || 'NOS',
+                        barcode: i.barcodeDetails?.barcode || null,
+                        barcodeId: i.barcodeDetails?._id || null,
+                        barcodeDetails: i.barcodeDetails || null
+                    })),
+                    discount: roundToTwoDecimals(discount),
+                    discountAmount: roundToTwoDecimals(discountAmount),
+                    total: total,
+                    customerId: selectedCustomer?._id || null,
+                    customerName: selectedCustomer?.name || "Walk-in Customer",
+                    customerPhone: selectedCustomer?.phone || "",
+                    customerEmail: selectedCustomer?.email || "",
+                    customerAddress: selectedCustomer?.address || "",
+                    rateType: rateType,
+                    estimateDate: new Date(billDate).toISOString(),
+                    notes: `Updated from Retail POS`
+                };
+
+                const res = await axios.put(`${API}/estimates/${estimateId}`, payload, {
+                    params: { companyId }
+                });
+
+                if (res.data.success) {
+                    alert(`✅ Estimate #${convertingEstimateNumber} Updated Successfully!`);
+
+                    const params = new URLSearchParams(location.search);
+                    params.delete('estimateId');
+                    params.delete('editEstimate');
+                    navigate(`${location.pathname}${params.toString() ? '?' + params.toString() : ''}`, { replace: true });
+                    
+                    setCart([]);
+                    setDiscount(0);
+                    setSelectedCustomer(null);
+                    setIsEstimateConversion(false);
+                    setEstimateId(null);
+                    setIsEstimateEditMode(false);
+                    setConvertingEstimateNumber('');
+                    
+                    const now = new Date();
+                    setBillDate(formatForInput(now));
+                    setCurrentDateTime(formatDateTime(now));
+
+                    fetchData();
+
+                    setTimeout(() => {
+                        if (productSearchRef.current) {
+                            productSearchRef.current.clearAndFocus();
+                        }
+                    }, 100);
+                }
+            } catch (error) {
+                console.error("Update estimate error:", error);
+                alert("Failed to update estimate. Please try again.");
+            } finally {
+                setCheckoutLoading(false);
+                setActivePaymentMethod(null);
+                isSubmittingRef.current = false;
+            }
+            return;
+        }
+
+        setActivePaymentMethod('estimate');
         setCheckoutLoading(true);
+        isSubmittingRef.current = true;
 
         try {
             const payload = {
@@ -1403,16 +1536,355 @@ const RetailPos = () => {
                     uom: i.uom || 'NOS',
                     barcode: i.barcodeDetails?.barcode || null,
                     barcodeId: i.barcodeDetails?._id || null,
-                    expiryDate: i.barcodeDetails?.expiryDate || null
+                    barcodeDetails: i.barcodeDetails || null
+                })),
+                discount: roundToTwoDecimals(discount),
+                discountAmount: roundToTwoDecimals(discountAmount),
+                total: total,
+                customerId: selectedCustomer?._id || null,
+                customerName: selectedCustomer?.name || "Walk-in Customer",
+                customerPhone: selectedCustomer?.phone || "",
+                customerEmail: selectedCustomer?.email || "",
+                customerAddress: selectedCustomer?.address || "",
+                rateType: rateType,
+                estimateDate: new Date(billDate).toISOString(),
+                notes: `Created from Retail POS`
+            };
+
+            const res = await axios.post(`${API}/estimates`, payload);
+
+            if (res.data.success) {
+                const estimate = res.data.estimate;
+                
+                alert(`✅ Estimate Created Successfully!\n\nEstimate #: ${estimate.estimateNumber}\nCustomer: ${selectedCustomer?.name || "Walk-in Customer"}\nTotal: ${formatCurrency(total)}\n\nYou can view all estimates in the Reports section.`);
+
+                setCart([]);
+                setDiscount(0);
+                setSelectedCustomer(null);
+                const now = new Date();
+                setBillDate(formatForInput(now));
+                setCurrentDateTime(formatDateTime(now));
+
+                fetchData();
+
+                setTimeout(() => {
+                    if (productSearchRef.current) {
+                        productSearchRef.current.clearAndFocus();
+                    }
+                }, 100);
+            }
+        } catch (error) {
+            console.error("Create estimate error:", error);
+            alert("Failed to create estimate. Please try again.");
+        } finally {
+            setCheckoutLoading(false);
+            setActivePaymentMethod(null);
+            isSubmittingRef.current = false;
+        }
+    }, [cart, discount, discountAmount, total, selectedCustomer, billDate, companyId, rateType, checkoutLoading, isEstimateEditMode, estimateId, convertingEstimateNumber, location.search, navigate, fetchData]);
+
+    // ─── Process Checkout (Sale) ─────────────────────────────────────────────
+    const processCheckout = useCallback(async (paymentData) => {
+        if (isSubmittingRef.current) {
+            console.log("⚠️ Submission already in progress");
+            return false;
+        }
+
+        if (!cart || cart.length === 0) {
+            alert("Cart is empty!");
+            return false;
+        }
+
+        // ─── EDIT MODE: Update existing bill instead of creating new ──────────
+        if (isEditMode && billId) {
+            isSubmittingRef.current = true;
+            setCheckoutLoading(true);
+
+            try {
+                // Prepare updated bill data
+                const billPayload = {
+                    companyId: companyId,
+                    items: cart.map(i => ({
+                        productId: i.product,
+                        productName: i.name,
+                        quantity: i.qty,
+                        price: roundToTwoDecimals(i.price),
+                        uom: i.uom || 'NOS',
+                        barcode: i.barcodeDetails?.barcode || null,
+                        barcodeId: i.barcodeDetails?._id || i.barcodeId || null,
+                        expiryDate: i.barcodeDetails?.expiryDate || null,
+                        barcodeDetails: i.barcodeDetails || null
+                    })),
+                    discount: roundToTwoDecimals(discount),
+                    discountAmount: roundToTwoDecimals(discountAmount),
+                    paymentMethod: paymentData.paymentMethod,
+                    paidAmount: paymentData.paidAmount || 0,
+                    dueAmount: paymentData.dueAmount || 0,
+                    returnAmount: paymentData.returnAmount || 0,
+                    cashPaid: paymentData.cashPaid || 0,
+                    upiPaid: paymentData.upiPaid || 0,
+                    FinalBillValue: total,
+                    customerId: selectedCustomer?._id || null,
+                    customerName: selectedCustomer?.name || "Walk-in Customer",
+                    customerPhone: selectedCustomer?.phone || "",
+                    customerEmail: selectedCustomer?.email || "",
+                    customerAddress: selectedCustomer?.address || "",
+                    rateType: rateType,
+                    billDate: new Date(billDate).toISOString(),
+                    notes: paymentData.notes || `Updated bill #${billNumber}`
+                };
+
+                console.log("📤 Updating bill:", billPayload);
+
+                // UPDATE existing bill
+                const res = await axios.put(`${API}/bills/${billId}`, billPayload, {
+                    params: { companyId }
+                });
+
+                if (res.data.success) {
+                    const bill = res.data.bill || res.data.data || {};
+                    const billIdUpdated = bill._id || bill.id;
+                    const billNum = bill.billNumber || 'N/A';
+                    
+                    console.log("✅ Bill updated successfully:", { billId: billIdUpdated, billNum });
+
+                    let message = `✅ Bill #${billNum} updated successfully!\n\n`;
+                    message += `Bill Date: ${formatDateTime(billDate)}\n`;
+                    message += `Rate Type: ${rateType === 'wholesale' ? 'Wholesale' : 'Retail'}\n`;
+                    message += `Payment Method: ${paymentData.paymentMethod.toUpperCase()}\n`;
+                    message += `Total: ${formatCurrency(total)}\n`;
+                    message += `Customer: ${selectedCustomer?.name || "Walk-in Customer"}`;
+                    
+                    if (paymentData.returnAmount > 0) {
+                        message += `\n💰 Return Amount: ${formatCurrency(paymentData.returnAmount)}`;
+                    }
+                    if (paymentData.dueAmount > 0) {
+                        message += `\n📝 Due Amount: ${formatCurrency(paymentData.dueAmount)}`;
+                    }
+                    
+                    alert(message);
+                    
+                    // Reset the form
+                    setCart([]);
+                    setDiscount(0);
+                    setSelectedCustomer(null);
+                    setIsEditMode(false);
+                    setBillNumber("");
+                    
+                    const now = new Date();
+                    setBillDate(formatForInput(now));
+                    setCurrentDateTime(formatDateTime(now));
+
+                    // Refresh data
+                    fetchData();
+
+                    // Print the updated bill
+                    if (billIdUpdated) {
+                        handlePrintBill(billIdUpdated, () => {
+                            setTimeout(() => {
+                                if (productSearchRef.current) {
+                                    productSearchRef.current.focus();
+                                }
+                            }, 50);
+                        });
+                    }
+
+                    // Navigate away from edit mode
+                    navigate('/reports');
+                    return true;
+                }
+                
+                return false;
+
+            } catch (error) {
+                console.error("❌ Update bill error:", error);
+                console.error("❌ Error response:", error.response?.data);
+                
+                let errorMessage = "Failed to update bill. ";
+                if (error.response?.data?.message) {
+                    errorMessage += error.response.data.message;
+                } else if (error.message) {
+                    errorMessage += error.message;
+                }
+                
+                alert(errorMessage);
+                return false;
+            } finally {
+                isSubmittingRef.current = false;
+                setCheckoutLoading(false);
+            }
+        }
+
+        // ─── ESTIMATE CONVERSION: Create bill from cart, update estimate status ──
+        if (isEstimateConversion && estimateId) {
+            isSubmittingRef.current = true;
+            setCheckoutLoading(true);
+
+            try {
+                const billPayload = {
+                    companyId: companyId,
+                    items: cart.map(i => ({
+                        productId: i.product,
+                        productName: i.name,
+                        quantity: i.qty,
+                        price: roundToTwoDecimals(i.price),
+                        uom: i.uom || 'NOS',
+                        barcode: i.barcodeDetails?.barcode || null,
+                        barcodeId: i.barcodeDetails?._id || i.barcodeId || null,
+                        expiryDate: i.barcodeDetails?.expiryDate || null,
+                        barcodeDetails: i.barcodeDetails || null
+                    })),
+                    discount: roundToTwoDecimals(discount),
+                    discountAmount: roundToTwoDecimals(discountAmount),
+                    paymentMethod: paymentData.paymentMethod,
+                    paidAmount: paymentData.paidAmount,
+                    dueAmount: paymentData.dueAmount || 0,
+                    returnAmount: paymentData.returnAmount || 0,
+                    cashPaid: paymentData.cashPaid || 0,
+                    upiPaid: paymentData.upiPaid || 0,
+                    FinalBillValue: total,
+                    customerId: selectedCustomer?._id || null,
+                    customerName: selectedCustomer?.name || "Walk-in Customer",
+                    customerPhone: selectedCustomer?.phone || "",
+                    customerEmail: selectedCustomer?.email || "",
+                    customerAddress: selectedCustomer?.address || "",
+                    rateType: rateType,
+                    timestamp: new Date().toISOString(),
+                    billDate: new Date(billDate).toISOString(),
+                    notes: `Converted from Estimate #${convertingEstimateNumber}`
+                };
+
+                console.log("📤 Creating bill from cart:", billPayload);
+
+                const res = await axios.post(`${API}/bills`, billPayload);
+
+                if (res.data.success) {
+                    const bill = res.data.bill || res.data.data || {};
+                    const billIdCreated = bill._id || bill.id;
+                    const billNum = bill.billNumber || 'N/A';
+                    
+                    console.log("✅ Bill created:", { billId: billIdCreated, billNum });
+
+                    try {
+                        await axios.patch(`${API}/estimates/${estimateId}/status`,
+                            { status: 'converted' },
+                            { params: { companyId } }
+                        );
+                        console.log("✅ Estimate status updated to converted");
+                    } catch (patchError) {
+                        console.warn("⚠️ Could not update status via PATCH:", patchError.response?.data);
+                    }
+
+                    try {
+                        const updateResponse = await axios.put(`${API}/estimates/${estimateId}`,
+                            {
+                                companyId: companyId,
+                                convertedToBillId: billIdCreated,
+                                billNumber: billNum,
+                                notes: `Converted to Bill #${billNum} on ${new Date().toLocaleString()}`
+                            },
+                            { params: { companyId } }
+                        );
+                        console.log("✅ Estimate updated with bill reference:", updateResponse.data);
+                    } catch (putError) {
+                        console.error("❌ Failed to update estimate with bill reference:", putError.response?.data);
+                        
+                        try {
+                            await axios.patch(`${API}/estimates/${estimateId}`,
+                                {
+                                    convertedToBillId: billIdCreated,
+                                    billNumber: billNum
+                                },
+                                { params: { companyId } }
+                            );
+                            console.log("✅ Estimate updated via PATCH with bill reference");
+                        } catch (patchRefError) {
+                            console.error("❌ Failed to update estimate via PATCH:", patchRefError.response?.data);
+                        }
+                    }
+
+                    let message = `✅ Estimate #${convertingEstimateNumber} converted to Bill #${billNum} successfully!\n\n`;
+                    message += `Bill Date: ${formatDateTime(billDate)}\n`;
+                    message += `Rate Type: ${rateType === 'wholesale' ? 'Wholesale' : 'Retail'}\n`;
+                    message += `Payment Method: ${paymentData.paymentMethod.toUpperCase()}\n`;
+                    message += `Total: ${formatCurrency(total)}\n`;
+                    message += `Customer: ${selectedCustomer?.name || "Walk-in Customer"}`;
+                    
+                    if (paymentData.returnAmount > 0) {
+                        message += `\n💰 Return Amount: ${formatCurrency(paymentData.returnAmount)}`;
+                    }
+                    
+                    alert(message);
+                    
+                    const params = new URLSearchParams(location.search);
+                    params.delete('estimateId');
+                    params.delete('editEstimate');
+                    navigate(`${location.pathname}${params.toString() ? '?' + params.toString() : ''}`, { replace: true });
+                    
+                    setCart([]);
+                    setDiscount(0);
+                    setSelectedCustomer(null);
+                    setIsEstimateConversion(false);
+                    setEstimateId(null);
+                    setIsEstimateEditMode(false);
+                    setConvertingEstimateNumber('');
+                    
+                    const now = new Date();
+                    setBillDate(formatForInput(now));
+                    setCurrentDateTime(formatDateTime(now));
+
+                    fetchData();
+
+                    if (billIdCreated) {
+                        handlePrintBill(billIdCreated, () => {
+                            setTimeout(() => {
+                                if (productSearchRef.current) {
+                                    productSearchRef.current.focus();
+                                }
+                            }, 50);
+                        });
+                    }
+
+                    return true;
+                }
+            } catch (error) {
+                console.error("❌ Convert estimate error:", error);
+                console.error("❌ Error response:", error.response?.data);
+                alert("Failed to convert estimate to bill: " + (error.response?.data?.message || error.message));
+                return false;
+            } finally {
+                isSubmittingRef.current = false;
+                setCheckoutLoading(false);
+            }
+            return false;
+        }
+
+        // ─── REGULAR SALE CHECKOUT ─────────────────────────────────────────────
+        try {
+            isSubmittingRef.current = true;
+            setCheckoutLoading(true);
+
+            const billPayload = {
+                companyId: companyId,
+                items: cart.map(i => ({
+                    productId: i.product,
+                    productName: i.name,
+                    quantity: i.qty,
+                    price: roundToTwoDecimals(i.price),
+                    uom: i.uom || 'NOS',
+                    barcode: i.barcodeDetails?.barcode || null,
+                    barcodeId: i.barcodeDetails?._id || i.barcodeId || null,
+                    expiryDate: i.barcodeDetails?.expiryDate || null,
+                    barcodeDetails: i.barcodeDetails || null
                 })),
                 discount: roundToTwoDecimals(discount),
                 discountAmount: roundToTwoDecimals(discountAmount),
                 paymentMethod: paymentData.paymentMethod,
-                paidAmount: paymentData.paidAmount,
-                dueAmount: paymentData.dueAmount,
+                paidAmount: paymentData.paidAmount || 0,
+                dueAmount: paymentData.dueAmount || 0,
                 returnAmount: paymentData.returnAmount || 0,
-                cashPaid: paymentData.cashPaid,
-                upiPaid: paymentData.upiPaid,
+                cashPaid: paymentData.cashPaid || 0,
+                upiPaid: paymentData.upiPaid || 0,
                 FinalBillValue: total,
                 customerId: selectedCustomer?._id || null,
                 customerName: selectedCustomer?.name || "Walk-in Customer",
@@ -1421,36 +1893,22 @@ const RetailPos = () => {
                 customerAddress: selectedCustomer?.address || "",
                 rateType: rateType,
                 timestamp: new Date().toISOString(),
-                billDate: new Date(billDate).toISOString()
+                billDate: new Date(billDate).toISOString(),
+                notes: paymentData.notes || `Sale via ${paymentData.paymentMethod}`
             };
 
-            let res;
-            if (isEditMode && billId) {
-                res = await axios.put(`${API}/bills/${billId}`, payload, {
-                    params: { companyId: companyId }
-                });
-            } else {
-                res = await axios.post(`${API}/bills`, payload);
-            }
+            console.log("📤 Creating bill for regular sale:", billPayload);
+
+            const res = await axios.post(`${API}/bills`, billPayload);
 
             if (res.data.success) {
-                const savedBill = res.data.bill || res.data.data || {};
-                const savedBillId = savedBill._id || savedBill.id;
+                const bill = res.data.bill || res.data.data || {};
+                const billIdCreated = bill._id || bill.id;
+                const billNum = bill.billNumber || 'N/A';
+                
+                console.log("✅ Bill created successfully:", { billId: billIdCreated, billNum });
 
-                if (savedBillId) {
-                    handlePrintBill(savedBillId, () => {
-                        setTimeout(() => {
-                            if (productSearchRef.current) {
-                                productSearchRef.current.focus();
-                            }
-                        }, 50);
-                    });
-                }
-
-                let message = isEditMode ? `Bill Updated Successfully!\n` : `Transaction Successful!\n`;
-                if (isEditMode) {
-                    message += `Bill #${billNumber}\n`;
-                }
+                let message = `✅ Bill #${billNum} created successfully!\n\n`;
                 message += `Bill Date: ${formatDateTime(billDate)}\n`;
                 message += `Rate Type: ${rateType === 'wholesale' ? 'Wholesale' : 'Retail'}\n`;
                 message += `Payment Method: ${paymentData.paymentMethod.toUpperCase()}\n`;
@@ -1460,36 +1918,57 @@ const RetailPos = () => {
                 if (paymentData.returnAmount > 0) {
                     message += `\n💰 Return Amount: ${formatCurrency(paymentData.returnAmount)}`;
                 }
+                if (paymentData.dueAmount > 0) {
+                    message += `\n📝 Due Amount: ${formatCurrency(paymentData.dueAmount)}`;
+                }
                 
                 alert(message);
-
-                if (!isEditMode) {
-                    setCart([]);
-                    setDiscount(0);
-                    setSelectedCustomer(null);
-                    const now = new Date();
-                    setBillDate(formatForInput(now));
-                    setCurrentDateTime(formatDateTime(now));
-                }
+                
+                setCart([]);
+                setDiscount(0);
+                setSelectedCustomer(null);
+                
+                const now = new Date();
+                setBillDate(formatForInput(now));
+                setCurrentDateTime(formatDateTime(now));
 
                 fetchData();
 
-                if (isEditMode) {
-                    navigate('/reports');
+                if (billIdCreated) {
+                    handlePrintBill(billIdCreated, () => {
+                        setTimeout(() => {
+                            if (productSearchRef.current) {
+                                productSearchRef.current.focus();
+                            }
+                        }, 50);
+                    });
                 }
+
                 return true;
             }
-        } catch (err) {
-            alert(isEditMode ? "Update failed. Please try again." : "Checkout failed. Please try again.");
-            console.error("Checkout error:", err);
+            
+            return false;
+
+        } catch (error) {
+            console.error("❌ Checkout error:", error);
+            console.error("❌ Error response:", error.response?.data);
+            
+            let errorMessage = "Failed to complete sale. ";
+            if (error.response?.data?.message) {
+                errorMessage += error.response.data.message;
+            } else if (error.message) {
+                errorMessage += error.message;
+            }
+            
+            alert(errorMessage);
             return false;
         } finally {
             isSubmittingRef.current = false;
             setCheckoutLoading(false);
         }
-    }, [cart, discountAmount, total, selectedCustomer, billDate, isEditMode, billId, navigate, billNumber, companyId, discount, rateType]);
+    }, [cart, discount, discountAmount, total, selectedCustomer, billDate, companyId, rateType, isEstimateConversion, estimateId, convertingEstimateNumber, location.search, navigate, fetchData, isEditMode, billId, billNumber]);
 
-    // Payment Handlers
+    // ─── Payment Handlers ─────────────────────────────────────────────────────
     const handleCashPayment = useCallback(() => {
         if (isSubmittingRef.current || checkoutLoading) {
             console.log("⚠️ Submission already in progress");
@@ -1522,25 +2001,58 @@ const RetailPos = () => {
             const amount = total;
             const returnAmount = 0;
             
-            await processCheckout({
+            console.log("═══════════════════════════════════════════════════════");
+            console.log(`💳 UPI PAYMENT - ${isEditMode ? 'EDITING BILL' : 'NEW SALE'}`);
+            console.log("═══════════════════════════════════════════════════════");
+            
+            console.log("📋 CART ITEMS DETAILS:");
+            cart.forEach((item, index) => {
+                console.log(`  Item ${index + 1}:`, {
+                    id: item.id,
+                    product: item.product,
+                    name: item.name,
+                    qty: item.qty,
+                    price: item.price,
+                    total: item.total,
+                    uom: item.uom,
+                    barcode: item.barcodeDetails?.barcode || null,
+                    barcodeId: item.barcodeDetails?._id || null,
+                    expiryDate: item.barcodeDetails?.expiryDate || null,
+                    hasBarcodeDetails: !!item.barcodeDetails
+                });
+            });
+            
+            console.log("💰 PAYMENT SUMMARY:");
+            console.log(`  - Total Amount: ${formatCurrency(amount)}`);
+            console.log(`  - Customer: ${selectedCustomer?.name || "Walk-in Customer"}`);
+            console.log(`  - Rate Type: ${rateType}`);
+            console.log(`  - Bill Date: ${billDate}`);
+            console.log(`  - Items Count: ${cart.length}`);
+            console.log("═══════════════════════════════════════════════════════");
+            
+            const paymentData = {
                 paymentMethod: 'upi',
                 paidAmount: amount,
                 dueAmount: 0,
                 returnAmount: returnAmount,
                 cashPaid: 0,
-                upiPaid: amount
-            });
+                upiPaid: amount,
+                notes: isEditMode ? `Updated bill #${billNumber} via UPI` : `Sale via UPI`
+            };
+            
+            await processCheckout(paymentData);
             
             alert(`✅ UPI Payment Successful!\n\nAmount: ${formatCurrency(amount)}\nThank you for your business!`);
             
         } catch (error) {
-            console.error("UPI Payment error:", error);
+            console.error("❌ UPI Payment error:", error);
+            console.error("❌ Error response:", error.response?.data);
             alert("UPI Payment failed. Please try again.");
         } finally {
             setCheckoutLoading(false);
             setActivePaymentMethod(null);
         }
-    }, [cart, total, processCheckout, checkoutLoading]);
+    }, [cart, total, processCheckout, checkoutLoading, selectedCustomer, rateType, billDate, isEditMode, billNumber]);
 
     const processCashPayment = useCallback(async (amount) => {
         if (isSubmittingRef.current || checkoutLoading) {
@@ -1570,7 +2082,8 @@ const RetailPos = () => {
                 dueAmount: 0,
                 returnAmount: returnAmount,
                 cashPaid: amount,
-                upiPaid: 0
+                upiPaid: 0,
+                notes: isEditMode ? `Updated bill #${billNumber} with cash` : `Cash payment`
             });
             
             if (returnAmount > 0) {
@@ -1588,7 +2101,7 @@ const RetailPos = () => {
             setCheckoutLoading(false);
             setActivePaymentMethod(null);
         }
-    }, [total, processCheckout, checkoutLoading]);
+    }, [total, processCheckout, checkoutLoading, isEditMode, billNumber]);
 
     const handleCreditPayment = useCallback(() => {
         if (isSubmittingRef.current || checkoutLoading) {
@@ -1612,7 +2125,8 @@ const RetailPos = () => {
         }
         
         setActivePaymentMethod('credit');
-        const creditOption = window.confirm("Choose Credit Option:\n\nOK: Full Credit (No payment now)\nCancel: Split Payment (Partial payment)");
+        const actionLabel = isEditMode ? 'updating' : 'creating';
+        const creditOption = window.confirm(`Choose Credit Option for ${actionLabel} bill:\n\nOK: Full Credit (No payment now)\nCancel: Split Payment (Partial payment)`);
         if (creditOption) {
             setCreditType("full");
             setCashAmount("");
@@ -1626,7 +2140,7 @@ const RetailPos = () => {
             setDueAmount(total);
             setShowCreditModal(true);
         }
-    }, [cart, total, isRegisteredCustomer, checkoutLoading]);
+    }, [cart, total, isRegisteredCustomer, checkoutLoading, isEditMode]);
 
     const handleCashAmountChange = useCallback((e) => {
         const value = e.target.value;
@@ -1675,7 +2189,8 @@ const RetailPos = () => {
                     dueAmount: total,
                     returnAmount: 0,
                     cashPaid: 0,
-                    upiPaid: 0
+                    upiPaid: 0,
+                    notes: isEditMode ? `Updated bill #${billNumber} with full credit` : `Full credit payment`
                 });
             } else {
                 const cashPaid = cashAmount === '' ? 0 : roundToTwoDecimals(parseFloat(cashAmount));
@@ -1700,7 +2215,8 @@ const RetailPos = () => {
                     dueAmount: newDueAmount,
                     returnAmount: 0,
                     cashPaid: cashPaid,
-                    upiPaid: upiPaid
+                    upiPaid: upiPaid,
+                    notes: isEditMode ? `Updated bill #${billNumber} with split credit` : `Split credit payment`
                 });
             }
             setShowCreditModal(false);
@@ -1712,8 +2228,9 @@ const RetailPos = () => {
             setCheckoutLoading(false);
             setActivePaymentMethod(null);
         }
-    }, [creditType, cashAmount, upiAmount, total, processCheckout, checkoutLoading]);
+    }, [creditType, cashAmount, upiAmount, total, processCheckout, checkoutLoading, isEditMode, billNumber]);
 
+    // ─── Discount Handlers ────────────────────────────────────────────────────
     const incrementDiscount = useCallback(() => {
         setDiscount(prev => Math.min(100, prev + 5));
     }, []);
@@ -1734,49 +2251,7 @@ const RetailPos = () => {
         }
     }, []);
 
-    const fetchCustomers = useCallback(async () => {
-        if (!companyId) return;
-        setCustomerLoading(true);
-        try {
-            const res = await axios.get(`${API}/customers?companyId=${companyId}`, { timeout: 8000 });
-            setCustomers(res.data);
-        } catch (error) {
-            console.error("Fetch customers error:", error);
-        } finally {
-            setCustomerLoading(false);
-        }
-    }, [companyId]);
-
-    const fetchData = useCallback(async () => {
-        if (!companyId) return;
-        setLoading(true);
-        try {
-            const [productsRes, barcodesRes] = await Promise.all([
-                axios.get(`${API}/products?companyId=${companyId}`, { timeout: 8000 }),
-                axios.get(`${API}/barcodes`, {
-                    params: {
-                        companyId,
-                        isActive: true,
-                        limit: 10000
-                    },
-                    timeout: 8000
-                })
-            ]);
-            
-            const activeProducts = productsRes.data.filter(product => product.isActive === true);
-            setProducts(activeProducts);
-            setBarcodes(barcodesRes.data.data || []);
-            
-            console.log('Products loaded:', activeProducts.length);
-            console.log('Barcodes loaded:', barcodesRes.data.data?.length);
-        } catch (error) {
-            console.error("Fetch error:", error);
-            alert("Failed to fetch data. Please check your connection.");
-        } finally {
-            setLoading(false);
-        }
-    }, [companyId]);
-
+    // ─── Customer Filter ──────────────────────────────────────────────────────
     const filteredCustomers = useMemo(() => {
         if (!customerSearch) return customers;
         const searchLower = customerSearch.toLowerCase();
@@ -1787,6 +2262,7 @@ const RetailPos = () => {
         );
     }, [customers, customerSearch]);
 
+    // ─── Customer Modal Handlers ─────────────────────────────────────────────
     useEffect(() => {
         if (showCustomerModal && selectedCustomer) {
             const currentCustomerIndex = filteredCustomers.findIndex(
@@ -1913,6 +2389,7 @@ const RetailPos = () => {
         }
     }, [newCustomer, companyId]);
 
+    // ─── Price Edit Handlers ──────────────────────────────────────────────────
     const handleEditPrice = useCallback((item) => {
         if (!item) return;
         setSelectedEditItem(item);
@@ -1920,11 +2397,6 @@ const RetailPos = () => {
         setShowEditPriceModal(true);
     }, []);
 
-    // Updates the price for every underlying cart line belonging to the
-    // same product + barcode group as the edited (grouped) display row.
-    // This intentionally applies to the whole group (unlike remove/qty,
-    // which act on a single line), since price editing is meant to
-    // reprice all merged lines of that exact product/barcode together.
     const handleUpdatePrice = useCallback(() => {
         if (!selectedEditItem) return;
 
@@ -1955,6 +2427,143 @@ const RetailPos = () => {
         setEditPriceValue("");
     }, [selectedEditItem, editPriceValue]);
 
+    // ─── Load Bill for Edit ──────────────────────────────────────────────────
+    useEffect(() => {
+        const loadBillForEdit = async () => {
+            if (!billId || !companyId) return;
+            
+            setIsEditMode(true);
+            try {
+                const response = await axios.get(`${API}/bills/${billId}`, {
+                    params: { companyId: companyId }
+                });
+                const bill = response.data;
+                
+                setBillNumber(bill.billNumber || bill.id || "N/A");
+                setDiscount(bill.discount || 0);
+                
+                if (bill.rateType) {
+                    setTimeout(() => {
+                        setRateType(bill.rateType);
+                    }, 0);
+                }
+
+                if (bill.billDate) {
+                    const billDateObj = new Date(bill.billDate);
+                    setBillDate(formatForInput(billDateObj));
+                    setCurrentDateTime(formatDateTime(billDateObj));
+                }
+
+                if (bill.customerId) {
+                    setSelectedCustomer({
+                        _id: bill.customerId,
+                        name: bill.customerName || "Customer",
+                        phone: bill.customerPhone || "",
+                        email: bill.customerEmail || "",
+                        address: bill.customerAddress || ""
+                    });
+                }
+
+                const cartItemsWithFreshNames = [];
+                
+                for (const item of (bill.items || [])) {
+                    try {
+                        const freshProduct = await fetchProductDetails(item.productId);
+                        
+                        let barcodeDetails = null;
+                        if (item.barcodeId) {
+                            try {
+                                const barcodeRes = await axios.get(`${API}/barcodes/${item.barcodeId}`, {
+                                    params: { companyId }
+                                });
+                                barcodeDetails = barcodeRes.data;
+                            } catch (barcodeError) {
+                                console.error('Error fetching barcode:', barcodeError);
+                            }
+                        }
+                        
+                        if (freshProduct) {
+                            cartItemsWithFreshNames.push({
+                                id: makeCartLineId(),
+                                product: item.productId,
+                                name: freshProduct.name || "Product",
+                                price: roundToTwoDecimals(item.price || 0),
+                                qty: item.quantity || 0,
+                                total: roundToTwoDecimals((item.quantity || 0) * (item.price || 0)),
+                                uom: extractUOMName(freshProduct.uom),
+                                isPriceEdited: true,
+                                barcodeDetails: barcodeDetails || null
+                            });
+                        } else {
+                            cartItemsWithFreshNames.push({
+                                id: makeCartLineId(),
+                                product: item.productId,
+                                name: item.productName || item.name || "Product",
+                                price: roundToTwoDecimals(item.price || 0),
+                                qty: item.quantity || 0,
+                                total: roundToTwoDecimals((item.quantity || 0) * (item.price || 0)),
+                                uom: extractUOMName(item.uom),
+                                isPriceEdited: true,
+                                barcodeDetails: barcodeDetails || null
+                            });
+                        }
+                    } catch (error) {
+                        console.error(`Error fetching product ${item.productId}:`, error);
+                        cartItemsWithFreshNames.push({
+                            id: makeCartLineId(),
+                            product: item.productId,
+                            name: item.productName || item.name || "Product",
+                            price: roundToTwoDecimals(item.price || 0),
+                            qty: item.quantity || 0,
+                            total: roundToTwoDecimals((item.quantity || 0) * (item.price || 0)),
+                            uom: extractUOMName(item.uom),
+                            isPriceEdited: true,
+                            barcodeDetails: null
+                        });
+                    }
+                }
+                
+                setCart(cartItemsWithFreshNames);
+                
+            } catch (error) {
+                console.error("Error loading bill:", error);
+                alert("Failed to load bill for editing");
+                navigate('/reports');
+            }
+        };
+
+        if (companyId && billId) {
+            loadBillForEdit();
+        }
+    }, [billId, navigate, companyId, fetchProductDetails]);
+
+    // ─── Date Handlers ────────────────────────────────────────────────────────
+    const handleDateChange = (e) => {
+        const newDate = e.target.value;
+        setBillDate(newDate);
+        if (newDate) {
+            setCurrentDateTime(formatDateTime(newDate));
+        }
+    };
+
+    const handleEditDateClick = () => {
+        setIsEditingDate(true);
+        setTimeout(() => {
+            if (dateInputRef.current) {
+                if (dateInputRef.current.showPicker) {
+                    dateInputRef.current.showPicker();
+                } else {
+                    dateInputRef.current.focus();
+                }
+            }
+        }, 100);
+    };
+
+    const handleDateBlur = () => {
+        setIsEditingDate(false);
+    };
+
+    // ─── Lifecycle Effects ────────────────────────────────────────────────────
     useEffect(() => {
         window.scrollTo({ top: 0, left: 0, behavior: 'instant' });
     }, []);
@@ -2001,7 +2610,7 @@ const RetailPos = () => {
         }
     }, [showCreditModal, creditType]);
 
-    // Global keyboard shortcuts
+    // ─── Global Keyboard Shortcuts ──────────────────────────────────────────
     useEffect(() => {
         const handleGlobalKeys = (e) => {
             if (e.key === 'Escape') {
@@ -2035,65 +2644,79 @@ const RetailPos = () => {
                 return;
             }
 
-            if ((e.ctrlKey || e.metaKey) && e.key === 'c') {
-                e.preventDefault();
-                handleCashPayment();
+            if (mode === 'estimate') {
+                if ((e.ctrlKey || e.metaKey) && e.key === 's') {
+                    e.preventDefault();
+                    handleCreateEstimate();
+                    return;
+                }
+                if ((e.ctrlKey || e.metaKey) && e.key === 'e') {
+                    e.preventDefault();
+                    handleCreateEstimate();
+                    return;
+                }
             }
-            else if ((e.ctrlKey || e.metaKey) && e.key === 'u') {
-                e.preventDefault();
-                handleUPIPayment();
+
+            if (mode === 'sale') {
+                if ((e.ctrlKey || e.metaKey) && e.key === 'c') {
+                    e.preventDefault();
+                    handleCashPayment();
+                    return;
+                }
+                else if ((e.ctrlKey || e.metaKey) && e.key === 'u') {
+                    e.preventDefault();
+                    handleUPIPayment();
+                    return;
+                }
+                else if ((e.ctrlKey || e.metaKey) && e.key === 'r' && isRegisteredCustomer) {
+                    e.preventDefault();
+                    handleCreditPayment();
+                    return;
+                }
             }
-            else if ((e.ctrlKey || e.metaKey) && e.key === 'r' && isRegisteredCustomer) {
-                e.preventDefault();
-                handleCreditPayment();
-            }
-            else if ((e.ctrlKey || e.metaKey) && e.key === 'k') {
+
+            if ((e.ctrlKey || e.metaKey) && e.key === 'k') {
                 e.preventDefault();
                 setShowCustomerModal(true);
+                return;
             }
-            else if (e.key === 'F1') {
+            
+            if (e.key === 'F1') {
                 e.preventDefault();
-                alert("Keyboard Shortcuts:\n\n" +
+                let shortcuts = "Keyboard Shortcuts:\n\n" +
                     "F2: Focus Product Search / Barcode Scanner\n" +
-                    "Ctrl/Cmd + C: Cash Payment\n" +
-                    "Ctrl/Cmd + U: UPI Payment\n" +
-                    "Ctrl/Cmd + R: Credit Payment (registered customers only)\n" +
                     "Ctrl/Cmd + K: Open Customer Selection\n" +
                     "Escape: Close any open modal\n" +
-                    "F1: Show this help");
+                    "F1: Show this help\n\n";
+                
+                if (isEstimateConversion) {
+                    shortcuts += "📋 ESTIMATE CONVERSION MODE:\n" +
+                        "Complete the sale to convert estimate to bill\n" +
+                        "Use Cash, UPI, or Credit to finalize";
+                } else if (mode === 'estimate') {
+                    shortcuts += "📋 ESTIMATE MODE:\n" +
+                        "Ctrl/Cmd + S: Save Estimate\n" +
+                        "Ctrl/Cmd + E: Create Estimate";
+                } else if (isEditMode) {
+                    shortcuts += "✏️ EDIT MODE:\n" +
+                        "Update the bill with changes\n" +
+                        "Use Cash, UPI, or Credit to save changes";
+                } else {
+                    shortcuts += "💰 SALE MODE:\n" +
+                        "Ctrl/Cmd + C: Cash Payment\n" +
+                        "Ctrl/Cmd + U: UPI Payment\n" +
+                        "Ctrl/Cmd + R: Credit Payment (registered customers only)";
+                }
+                alert(shortcuts);
             }
         };
 
         window.addEventListener('keydown', handleGlobalKeys);
         return () => window.removeEventListener('keydown', handleGlobalKeys);
-    }, [isRegisteredCustomer, handleCashPayment, handleUPIPayment, handleCreditPayment,
-        showEditPriceModal, showCreditModal, showCustomerModal, showCashModal]);
+    }, [mode, isRegisteredCustomer, handleCashPayment, handleUPIPayment, handleCreditPayment, handleCreateEstimate,
+        showEditPriceModal, showCreditModal, showCustomerModal, showCashModal, isEstimateConversion, isEditMode]);
 
-    const handleDateChange = (e) => {
-        const newDate = e.target.value;
-        setBillDate(newDate);
-        if (newDate) {
-            setCurrentDateTime(formatDateTime(newDate));
-        }
-    };
-
-    const handleEditDateClick = () => {
-        setIsEditingDate(true);
-        setTimeout(() => {
-            if (dateInputRef.current) {
-                if (dateInputRef.current.showPicker) {
-                    dateInputRef.current.showPicker();
-                } else {
-                    dateInputRef.current.focus();
-                }
-            }
-        }, 100);
-    };
-
-    const handleDateBlur = () => {
-        setIsEditingDate(false);
-    };
-
+    // ─── Render ──────────────────────────────────────────────────────────────
     if (!companyId) {
         return (
             <div className="min-h-screen flex items-center justify-center bg-gradient-to-br from-gray-50 to-gray-100">
@@ -2120,20 +2743,73 @@ const RetailPos = () => {
             <div className="max-w-7xl mx-auto p-4 md:p-6">
                 {/* Header */}
                 <div className="flex flex-col md:flex-row justify-between items-start md:items-center mb-6 gap-4">
-                    <div>
+                    <div className="flex items-center gap-3 flex-wrap">
                         <h1 className="text-2xl font-bold bg-gradient-to-r from-indigo-600 to-indigo-800 bg-clip-text text-transparent">
                             RETAIL POS
                         </h1>
                         {isEditMode && (
-                            <span className="inline-block mt-1 text-xs bg-amber-100 text-amber-700 px-2 py-1 rounded-full">
-                                Editing Bill #{billNumber}
+                            <span className="inline-block text-sm bg-amber-100 text-amber-700 px-3 py-1 rounded-full font-semibold animate-pulse">
+                                ✏️ EDITING Bill #{billNumber}
                             </span>
+                        )}
+                        {isEstimateConversion && (
+                            <span className={`inline-block text-xs px-2 py-1 rounded-full font-semibold ${
+                                isEstimateEditMode 
+                                    ? 'bg-orange-100 text-orange-700' 
+                                    : 'bg-purple-100 text-purple-700'
+                            }`}>
+                                {isEstimateEditMode 
+                                    ? `✏️ Editing Estimate #${convertingEstimateNumber}` 
+                                    : `🔄 Converting Estimate #${convertingEstimateNumber}`
+                                }
+                            </span>
+                        )}
+                        {!isEstimateConversion && !isEditMode && (
+                            <span className={`inline-block text-xs px-2 py-1 rounded-full font-semibold ${
+                                mode === 'estimate' 
+                                    ? 'bg-emerald-100 text-emerald-700' 
+                                    : 'bg-indigo-100 text-indigo-700'
+                            }`}>
+                                {mode === 'estimate' ? '📋 ESTIMATE' : '💰 SALE'}
+                            </span>
+                        )}
+                        {isEditMode && (
+                            <button
+                                onClick={handleCancelEdit}
+                                className="text-red-600 hover:text-red-800 text-sm font-medium px-3 py-1 border border-red-300 rounded-lg hover:bg-red-50 transition-colors"
+                            >
+                                ✕ Cancel Edit
+                            </button>
                         )}
                     </div>
                     
-                    <div className="flex items-center gap-3">
-                        {/* Rate Type Toggle */}
-                        <div key={`rate-toggle-${rateType}`} className="flex items-center gap-2 bg-white px-3 py-1.5 rounded-xl shadow-sm border border-gray-200">
+                    <div className="flex items-center gap-3 flex-wrap">
+                        <div className="flex items-center gap-1 bg-white px-2 py-1.5 rounded-xl shadow-sm border border-gray-200">
+                            <button
+                                onClick={() => handleModeChange('sale')}
+                                disabled={isEstimateConversion || isEditMode}
+                                className={`px-3 py-1 rounded-lg text-sm font-medium transition-all ${
+                                    mode === 'sale'
+                                        ? 'bg-indigo-600 text-white shadow-sm'
+                                        : 'bg-gray-100 text-gray-700 hover:bg-gray-200'
+                                } ${(isEstimateConversion || isEditMode) ? 'opacity-50 cursor-not-allowed' : ''}`}
+                            >
+                                💰 Sale
+                            </button>
+                            <button
+                                onClick={() => handleModeChange('estimate')}
+                                disabled={isEstimateConversion || isEditMode}
+                                className={`px-3 py-1 rounded-lg text-sm font-medium transition-all ${
+                                    mode === 'estimate'
+                                        ? 'bg-emerald-600 text-white shadow-sm'
+                                        : 'bg-gray-100 text-gray-700 hover:bg-gray-200'
+                                } ${(isEstimateConversion || isEditMode) ? 'opacity-50 cursor-not-allowed' : ''}`}
+                            >
+                                📋 Estimate
+                            </button>
+                        </div>
+
+                        <div className="flex items-center gap-2 bg-white px-3 py-1.5 rounded-xl shadow-sm border border-gray-200">
                             <span className="text-xs text-gray-600 font-medium">Rate:</span>
                             <button
                                 onClick={() => handleRateTypeChange('retail')}
@@ -2157,7 +2833,6 @@ const RetailPos = () => {
                             </button>
                         </div>
 
-                        {/* Bill Date */}
                         <div className="flex items-center gap-2 bg-white px-3 py-2 rounded-xl shadow-sm border border-gray-200">
                             {isEditingDate ? (
                                 <input
@@ -2180,7 +2855,6 @@ const RetailPos = () => {
                             )}
                         </div>
                         
-                        {/* Customer Button */}
                         <button
                             onClick={() => setShowCustomerModal(true)}
                             className="flex items-center gap-2 bg-white px-4 py-2 rounded-xl shadow-sm border border-gray-200 text-sm font-medium text-gray-700 hover:border-indigo-300 transition-colors"
@@ -2198,14 +2872,75 @@ const RetailPos = () => {
                         <kbd className="px-1.5 py-0.5 bg-white rounded text-xs font-mono shadow-sm">F2</kbd>
                         <span>Focus Search</span>
                     </span>
-                    <span className="flex items-center gap-1">
-                        <kbd className="px-1.5 py-0.5 bg-white rounded text-xs font-mono shadow-sm">Ctrl</kbd>+<kbd className="px-1.5 py-0.5 bg-white rounded text-xs font-mono shadow-sm">C</kbd>
-                        <span>CASH</span>
-                    </span>
-                    <span className="flex items-center gap-1">
-                        <kbd className="px-1.5 py-0.5 bg-white rounded text-xs font-mono shadow-sm">Ctrl</kbd>+<kbd className="px-1.5 py-0.5 bg-white rounded text-xs font-mono shadow-sm">U</kbd>
-                        <span>UPI</span>
-                    </span>
+                    {isEstimateConversion ? (
+                        <>
+                            <span className="flex items-center gap-1 text-purple-600 font-medium">
+                                <span>🔄 Converting Estimate to Bill</span>
+                            </span>
+                            <span className="flex items-center gap-1">
+                                <kbd className="px-1.5 py-0.5 bg-white rounded text-xs font-mono shadow-sm">Ctrl</kbd>+<kbd className="px-1.5 py-0.5 bg-white rounded text-xs font-mono shadow-sm">C</kbd>
+                                <span>CASH</span>
+                            </span>
+                            <span className="flex items-center gap-1">
+                                <kbd className="px-1.5 py-0.5 bg-white rounded text-xs font-mono shadow-sm">Ctrl</kbd>+<kbd className="px-1.5 py-0.5 bg-white rounded text-xs font-mono shadow-sm">U</kbd>
+                                <span>UPI</span>
+                            </span>
+                            {isRegisteredCustomer && (
+                                <span className="flex items-center gap-1">
+                                    <kbd className="px-1.5 py-0.5 bg-white rounded text-xs font-mono shadow-sm">Ctrl</kbd>+<kbd className="px-1.5 py-0.5 bg-white rounded text-xs font-mono shadow-sm">R</kbd>
+                                    <span>CREDIT</span>
+                                </span>
+                            )}
+                        </>
+                    ) : isEditMode ? (
+                        <>
+                            <span className="flex items-center gap-1 text-amber-600 font-medium">
+                                <span>✏️ Editing Bill #{billNumber}</span>
+                            </span>
+                            <span className="flex items-center gap-1">
+                                <kbd className="px-1.5 py-0.5 bg-white rounded text-xs font-mono shadow-sm">Ctrl</kbd>+<kbd className="px-1.5 py-0.5 bg-white rounded text-xs font-mono shadow-sm">C</kbd>
+                                <span>Cash</span>
+                            </span>
+                            <span className="flex items-center gap-1">
+                                <kbd className="px-1.5 py-0.5 bg-white rounded text-xs font-mono shadow-sm">Ctrl</kbd>+<kbd className="px-1.5 py-0.5 bg-white rounded text-xs font-mono shadow-sm">U</kbd>
+                                <span>UPI</span>
+                            </span>
+                            {isRegisteredCustomer && (
+                                <span className="flex items-center gap-1">
+                                    <kbd className="px-1.5 py-0.5 bg-white rounded text-xs font-mono shadow-sm">Ctrl</kbd>+<kbd className="px-1.5 py-0.5 bg-white rounded text-xs font-mono shadow-sm">R</kbd>
+                                    <span>Credit</span>
+                                </span>
+                            )}
+                        </>
+                    ) : mode === 'sale' ? (
+                        <>
+                            <span className="flex items-center gap-1">
+                                <kbd className="px-1.5 py-0.5 bg-white rounded text-xs font-mono shadow-sm">Ctrl</kbd>+<kbd className="px-1.5 py-0.5 bg-white rounded text-xs font-mono shadow-sm">C</kbd>
+                                <span>CASH</span>
+                            </span>
+                            <span className="flex items-center gap-1">
+                                <kbd className="px-1.5 py-0.5 bg-white rounded text-xs font-mono shadow-sm">Ctrl</kbd>+<kbd className="px-1.5 py-0.5 bg-white rounded text-xs font-mono shadow-sm">U</kbd>
+                                <span>UPI</span>
+                            </span>
+                            {isRegisteredCustomer && (
+                                <span className="flex items-center gap-1">
+                                    <kbd className="px-1.5 py-0.5 bg-white rounded text-xs font-mono shadow-sm">Ctrl</kbd>+<kbd className="px-1.5 py-0.5 bg-white rounded text-xs font-mono shadow-sm">R</kbd>
+                                    <span>CREDIT</span>
+                                </span>
+                            )}
+                        </>
+                    ) : (
+                        <>
+                            <span className="flex items-center gap-1 text-emerald-600 font-medium">
+                                <kbd className="px-1.5 py-0.5 bg-white rounded text-xs font-mono shadow-sm">Ctrl</kbd>+<kbd className="px-1.5 py-0.5 bg-white rounded text-xs font-mono shadow-sm">S</kbd>
+                                <span>Save Estimate</span>
+                            </span>
+                            <span className="flex items-center gap-1 text-emerald-600 font-medium">
+                                <kbd className="px-1.5 py-0.5 bg-white rounded text-xs font-mono shadow-sm">Ctrl</kbd>+<kbd className="px-1.5 py-0.5 bg-white rounded text-xs font-mono shadow-sm">E</kbd>
+                                <span>Create Estimate</span>
+                            </span>
+                        </>
+                    )}
                     <span className="flex items-center gap-1">
                         <kbd className="px-1.5 py-0.5 bg-white rounded text-xs font-mono shadow-sm">Ctrl</kbd>+<kbd className="px-1.5 py-0.5 bg-white rounded text-xs font-mono shadow-sm">K</kbd>
                         <span>Customer</span>
@@ -2218,22 +2953,20 @@ const RetailPos = () => {
                         <kbd className="px-1.5 py-0.5 bg-white rounded text-xs font-mono shadow-sm">F1</kbd>
                         <span>Help</span>
                     </span>
-                    {isRegisteredCustomer && (
-                        <span className="flex items-center gap-1">
-                            <kbd className="px-1.5 py-0.5 bg-white rounded text-xs font-mono shadow-sm">Ctrl</kbd>+<kbd className="px-1.5 py-0.5 bg-white rounded text-xs font-mono shadow-sm">R</kbd>
-                            <span>CREDIT</span>
-                        </span>
-                    )}
                 </div>
 
                 {/* Main Content */}
                 <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-                    {/* Left Column - Bill Summary */}
+                    {/* Left Column - Bill/Estimate Summary */}
                     <div className="lg:col-span-1">
                         <div className="bg-white rounded-2xl shadow-sm border border-gray-200 p-3 sticky top-4">
                             <div className="flex justify-between items-center mb-2">
-                                <h3 className="text-sm font-semibold text-gray-700 uppercase tracking-wider">Bill Summary</h3>
-                                <div key={`bill-badge-${rateType}`} className={`px-2 py-0.5 rounded-full text-xs font-semibold ${
+                                <h3 className="text-sm font-semibold text-gray-700 uppercase tracking-wider">
+                                    {isEstimateConversion ? 'Conversion Summary' : 
+                                     isEditMode ? 'Edit Bill Summary' :
+                                     (mode === 'estimate' ? 'Estimate Summary' : 'Bill Summary')}
+                                </h3>
+                                <div className={`px-2 py-0.5 rounded-full text-xs font-semibold ${
                                     rateType === 'wholesale' 
                                         ? 'bg-purple-100 text-purple-700' 
                                         : 'bg-indigo-100 text-indigo-700'
@@ -2292,74 +3025,126 @@ const RetailPos = () => {
                                 
                                 <div className="border-t border-gray-200 pt-1.5 mt-1.5">
                                     <div className="flex justify-between">
-                                        <span className="font-semibold text-gray-800 text-sm">Total</span>
-                                        <span className="font-bold text-indigo-700 text-lg">{formatCurrency(total)}</span>
+                                        <span className="font-semibold text-gray-800 text-sm">
+                                            {isEstimateConversion ? 'Bill Total' : 
+                                             isEditMode ? 'Updated Total' :
+                                             (mode === 'estimate' ? 'Estimate Total' : 'Total')}
+                                        </span>
+                                        <span className={`font-bold text-lg ${
+                                            isEstimateConversion ? 'text-purple-700' :
+                                            isEditMode ? 'text-amber-700' :
+                                            mode === 'estimate' ? 'text-emerald-700' : 'text-indigo-700'
+                                        }`}>
+                                            {formatCurrency(total)}
+                                        </span>
                                     </div>
                                 </div>
                             </div>
 
-                            {/* Payment Buttons */}
+                            {/* ─── ACTION BUTTONS ────────────────────────────────── */}
                             <div className="mt-3 pt-2 border-t border-gray-200">
-                                <span className="text-[10px] font-semibold text-gray-600 uppercase tracking-wider block mb-2">Complete Sale</span>
+                                <span className="text-[10px] font-semibold text-gray-600 uppercase tracking-wider block mb-2">
+                                    {isEditMode ? 'Update Bill with Payment' : 
+                                     mode === 'estimate' ? 'Save Estimate' : 'Complete Sale'}
+                                </span>
                                 <div className="grid grid-cols-3 gap-2">
-                                    <button
-                                        onClick={handleCashPayment}
-                                        disabled={checkoutLoading || !cart || cart.length === 0 || isSubmittingRef.current}
-                                        className={`py-2 px-2 rounded-xl text-sm font-bold text-white transition-all flex items-center justify-center gap-1.5 ${
-                                            activePaymentMethod === 'cash' 
-                                                ? 'bg-emerald-700 ring-2 ring-emerald-300' 
-                                                : 'bg-emerald-600 hover:bg-emerald-700'
-                                        } disabled:bg-gray-400 disabled:cursor-not-allowed`}
-                                    >
-                                        {activePaymentMethod === 'cash' || checkoutLoading ? (
-                                            <div className="w-3 h-3 border-2 border-white border-t-transparent rounded-full animate-spin"></div>
-                                        ) : (
-                                            "💵"
-                                        )}
-                                        CASH
-                                        <span className="text-[9px] opacity-80">(Ctrl+C)</span>
-                                    </button>
-                                    
-                                    <button
-                                        onClick={handleUPIPayment}
-                                        disabled={checkoutLoading || !cart || cart.length === 0 || isSubmittingRef.current}
-                                        className={`py-2 px-2 rounded-xl text-sm font-bold text-white transition-all flex items-center justify-center gap-1.5 ${
-                                            activePaymentMethod === 'upi' 
-                                                ? 'bg-blue-700 ring-2 ring-blue-300' 
-                                                : 'bg-blue-600 hover:bg-blue-700'
-                                        } disabled:bg-gray-400 disabled:cursor-not-allowed`}
-                                    >
-                                        {activePaymentMethod === 'upi' || checkoutLoading ? (
-                                            <div className="w-3 h-3 border-2 border-white border-t-transparent rounded-full animate-spin"></div>
-                                        ) : (
-                                            "📱"
-                                        )}
-                                        UPI
-                                        <span className="text-[9px] opacity-80">(Ctrl+U)</span>
-                                    </button>
-                                    
-                                    <button
-                                        onClick={handleCreditPayment}
-                                        disabled={checkoutLoading || !cart || cart.length === 0 || (!isRegisteredCustomer) || isSubmittingRef.current}
-                                        className={`py-2 px-2 rounded-xl text-sm font-bold text-white transition-all flex items-center justify-center gap-1.5 ${
-                                            activePaymentMethod === 'credit' 
-                                                ? 'bg-amber-700 ring-2 ring-amber-300' 
-                                                : 'bg-amber-600 hover:bg-amber-700'
-                                        } disabled:bg-gray-400 disabled:cursor-not-allowed`}
-                                        title={!isRegisteredCustomer ? "Add customer to use credit" : "Credit payment (Ctrl+R)"}
-                                    >
-                                        {activePaymentMethod === 'credit' || checkoutLoading ? (
-                                            <div className="w-3 h-3 border-2 border-white border-t-transparent rounded-full animate-spin"></div>
-                                        ) : (
-                                            "📝"
-                                        )}
-                                        CREDIT
-                                        {isRegisteredCustomer && <span className="text-[9px] opacity-80">(Ctrl+R)</span>}
-                                    </button>
+                                    {mode === 'sale' ? (
+                                        <>
+                                            <button
+                                                onClick={handleCashPayment}
+                                                disabled={checkoutLoading || !cart || cart.length === 0 || isSubmittingRef.current}
+                                                className={`py-2 px-2 rounded-xl text-sm font-bold text-white transition-all flex items-center justify-center gap-1.5 ${
+                                                    activePaymentMethod === 'cash' 
+                                                        ? 'bg-emerald-700 ring-2 ring-emerald-300' 
+                                                        : 'bg-emerald-600 hover:bg-emerald-700'
+                                                } disabled:bg-gray-400 disabled:cursor-not-allowed`}
+                                            >
+                                                {activePaymentMethod === 'cash' || checkoutLoading ? (
+                                                    <div className="w-3 h-3 border-2 border-white border-t-transparent rounded-full animate-spin"></div>
+                                                ) : (
+                                                    "💵"
+                                                )}
+                                                CASH
+                                                <span className="text-[9px] opacity-80">(Ctrl+C)</span>
+                                            </button>
+                                            
+                                            <button
+                                                onClick={handleUPIPayment}
+                                                disabled={checkoutLoading || !cart || cart.length === 0 || isSubmittingRef.current}
+                                                className={`py-2 px-2 rounded-xl text-sm font-bold text-white transition-all flex items-center justify-center gap-1.5 ${
+                                                    activePaymentMethod === 'upi' 
+                                                        ? 'bg-blue-700 ring-2 ring-blue-300' 
+                                                        : 'bg-blue-600 hover:bg-blue-700'
+                                                } disabled:bg-gray-400 disabled:cursor-not-allowed`}
+                                            >
+                                                {activePaymentMethod === 'upi' || checkoutLoading ? (
+                                                    <div className="w-3 h-3 border-2 border-white border-t-transparent rounded-full animate-spin"></div>
+                                                ) : (
+                                                    "📱"
+                                                )}
+                                               UPI
+                                                <span className="text-[9px] opacity-80">(Ctrl+U)</span>
+                                            </button>
+                                            
+                                            <button
+                                                onClick={handleCreditPayment}
+                                                disabled={checkoutLoading || !cart || cart.length === 0 || (!isRegisteredCustomer) || isSubmittingRef.current}
+                                                className={`py-2 px-2 rounded-xl text-sm font-bold text-white transition-all flex items-center justify-center gap-1.5 ${
+                                                    activePaymentMethod === 'credit' 
+                                                        ? 'bg-amber-700 ring-2 ring-amber-300' 
+                                                        : 'bg-amber-600 hover:bg-amber-700'
+                                                } disabled:bg-gray-400 disabled:cursor-not-allowed`}
+                                                title={!isRegisteredCustomer ? "Add customer to use credit" : "Credit payment (Ctrl+R)"}
+                                            >
+                                                {activePaymentMethod === 'credit' || checkoutLoading ? (
+                                                    <div className="w-3 h-3 border-2 border-white border-t-transparent rounded-full animate-spin"></div>
+                                                ) : (
+                                                    "📝"
+                                                )}
+                                                CREDIT
+                                                {isRegisteredCustomer && <span className="text-[9px] opacity-80"></span>}
+                                            </button>
+                                        </>
+                                    ) : (
+                                        <>
+                                            <button
+                                                onClick={handleCreateEstimate}
+                                                disabled={checkoutLoading || !cart || cart.length === 0 || isSubmittingRef.current}
+                                                className="col-span-3 py-2.5 px-2 rounded-xl text-sm font-bold text-white bg-emerald-600 hover:bg-emerald-700 transition-all flex items-center justify-center gap-2 disabled:bg-gray-400 disabled:cursor-not-allowed"
+                                            >
+                                                {checkoutLoading || isSubmittingRef.current ? (
+                                                    <div className="flex items-center justify-center gap-2">
+                                                        <div className="w-4 h-4 border-2 border-white border-t-transparent rounded-full animate-spin"></div>
+                                                        {isEstimateEditMode ? 'Updating Estimate...' : 'Creating Estimate...'}
+                                                    </div>
+                                                ) : (
+                                                    <>
+                                                        📋 {isEstimateEditMode ? 'Update Estimate' : 'Save Estimate'}
+                                                        <span className="text-[9px] opacity-80">(Ctrl+S)</span>
+                                                    </>
+                                                )}
+                                            </button>
+                                        </>
+                                    )}
                                 </div>
-                                {!isRegisteredCustomer && (
+                                {isEstimateConversion && (
+                                    <p className="text-[10px] text-purple-600 mt-1.5 text-center font-medium">
+                                        🔄 Converting Estimate #{convertingEstimateNumber} to Bill - Complete payment to finalize
+                                    </p>
+                                )}
+                                {mode === 'sale' && !isRegisteredCustomer && !isEstimateConversion && !isEditMode && (
                                     <p className="text-[10px] text-amber-600 mt-1.5 text-center">
                                         ⚠️ Add customer for Credit
+                                    </p>
+                                )}
+                                {isEditMode && (
+                                    <p className="text-[10px] text-amber-600 mt-1.5 text-center">
+                                        ✏️ Update the bill with Cash, UPI, or Credit payment
+                                    </p>
+                                )}
+                                {mode === 'estimate' && !isEstimateConversion && (
+                                    <p className="text-[10px] text-emerald-600 mt-1.5 text-center">
+                                        📋 Estimate will be saved without stock deduction
                                     </p>
                                 )}
                             </div>
@@ -2387,7 +3172,7 @@ const RetailPos = () => {
                 </div>
             </div>
 
-            {/* Customer Selection Modal */}
+            {/* ─── CUSTOMER SELECTION MODAL ────────────────────────────────────── */}
             {showCustomerModal && (
                 <div className="fixed inset-0 bg-black/50 z-[100] flex items-center justify-center p-4 backdrop-blur-sm">
                     <div className="bg-white rounded-2xl max-w-md w-full max-h-[80vh] flex flex-col shadow-2xl">
@@ -2535,12 +3320,14 @@ const RetailPos = () => {
                 </div>
             )}
 
-            {/* Cash Payment Modal */}
+            {/* ─── CASH PAYMENT MODAL ───────────────────────────────────────────── */}
             {showCashModal && (
                 <div className="fixed inset-0 bg-black/50 z-[100] flex items-center justify-center p-4 backdrop-blur-sm">
                     <div className="bg-white rounded-2xl max-w-md w-full shadow-2xl">
                         <div className="p-5 border-b flex justify-between items-center">
-                            <h3 className="font-bold text-lg text-gray-800">💵 Cash Payment</h3>
+                            <h3 className="font-bold text-lg text-gray-800">
+                                {isEditMode ? '💵 Update with Cash' : '💵 Cash Payment'}
+                            </h3>
                             <button
                                 onClick={() => {
                                     setShowCashModal(false);
@@ -2556,6 +3343,9 @@ const RetailPos = () => {
                             <div className="bg-gray-50 p-4 rounded-xl">
                                 <div className="text-sm text-gray-600">Bill Amount</div>
                                 <div className="text-2xl font-bold text-indigo-700">{formatCurrency(total)}</div>
+                                {isEditMode && (
+                                    <div className="text-xs text-amber-600 mt-1">✏️ Updating existing bill</div>
+                                )}
                             </div>
 
                             <div>
@@ -2627,7 +3417,9 @@ const RetailPos = () => {
                                     }
                                 }}
                                 disabled={checkoutLoading || isSubmittingRef.current}
-                                className="w-full bg-indigo-600 text-white py-3 rounded-xl font-semibold text-sm hover:bg-indigo-700 transition-colors disabled:bg-gray-400 disabled:cursor-not-allowed"
+                                className={`w-full py-3 rounded-xl font-semibold text-sm transition-colors disabled:bg-gray-400 disabled:cursor-not-allowed ${
+                                    isEditMode ? 'bg-amber-600 hover:bg-amber-700 text-white' : 'bg-indigo-600 hover:bg-indigo-700 text-white'
+                                }`}
                             >
                                 {checkoutLoading || isSubmittingRef.current ? (
                                     <div className="flex items-center justify-center gap-2">
@@ -2635,7 +3427,7 @@ const RetailPos = () => {
                                         Processing...
                                     </div>
                                 ) : (
-                                    "Confirm Cash Payment"
+                                    isEditMode ? `Update Bill #${billNumber} with Cash` : "Confirm Cash Payment"
                                 )}
                             </button>
                         </div>
@@ -2643,13 +3435,14 @@ const RetailPos = () => {
                 </div>
             )}
 
-            {/* Credit Payment Modal */}
+            {/* ─── CREDIT PAYMENT MODAL ─────────────────────────────────────────── */}
             {showCreditModal && (
                 <div className="fixed inset-0 bg-black/50 z-[100] flex items-center justify-center p-4 backdrop-blur-sm">
                     <div className="bg-white rounded-2xl max-w-md w-full shadow-2xl">
                         <div className="p-5 border-b flex justify-between items-center">
                             <h3 className="font-bold text-lg text-gray-800">
                                 {creditType === "full" ? "Full Credit Payment" : "Split Credit Payment"}
+                                {isEditMode && <span className="text-xs text-amber-600 ml-2">(Updating Bill)</span>}
                             </h3>
                             <button
                                 onClick={() => {
@@ -2668,6 +3461,9 @@ const RetailPos = () => {
                             <div className="bg-gray-50 p-4 rounded-xl">
                                 <div className="text-sm text-gray-600">Total Amount</div>
                                 <div className="text-2xl font-bold text-indigo-700">{formatCurrency(total)}</div>
+                                {isEditMode && (
+                                    <div className="text-xs text-amber-600 mt-1">✏️ Updating existing bill</div>
+                                )}
                             </div>
 
                             {creditType === "split" ? (
@@ -2746,7 +3542,9 @@ const RetailPos = () => {
                                         ref={creditConfirmBtnRef}
                                         onClick={handleCreditConfirm}
                                         disabled={((parseFloat(cashAmount) || 0) + (parseFloat(upiAmount) || 0)) === 0 || checkoutLoading || isSubmittingRef.current}
-                                        className="w-full bg-amber-600 text-white py-3 rounded-xl font-semibold text-sm hover:bg-amber-700 transition-colors disabled:bg-gray-400 disabled:cursor-not-allowed"
+                                        className={`w-full py-3 rounded-xl font-semibold text-sm transition-colors disabled:bg-gray-400 disabled:cursor-not-allowed ${
+                                            isEditMode ? 'bg-amber-600 hover:bg-amber-700 text-white' : 'bg-amber-600 hover:bg-amber-700 text-white'
+                                        }`}
                                     >
                                         {checkoutLoading || isSubmittingRef.current ? (
                                             <div className="flex items-center justify-center gap-2">
@@ -2754,7 +3552,7 @@ const RetailPos = () => {
                                                 Processing...
                                             </div>
                                         ) : (
-                                            "Confirm Split Payment"
+                                            isEditMode ? `Update Bill #${billNumber} with Split Credit` : "Confirm Split Payment"
                                         )}
                                     </button>
                                 </>
@@ -2775,7 +3573,9 @@ const RetailPos = () => {
                                         ref={creditConfirmBtnRef}
                                         onClick={handleCreditConfirm}
                                         disabled={checkoutLoading || isSubmittingRef.current}
-                                        className="w-full bg-amber-600 text-white py-3 rounded-xl font-semibold text-sm hover:bg-amber-700 transition-colors disabled:bg-gray-400 disabled:cursor-not-allowed"
+                                        className={`w-full py-3 rounded-xl font-semibold text-sm transition-colors disabled:bg-gray-400 disabled:cursor-not-allowed ${
+                                            isEditMode ? 'bg-amber-600 hover:bg-amber-700 text-white' : 'bg-amber-600 hover:bg-amber-700 text-white'
+                                        }`}
                                         autoFocus
                                     >
                                         {checkoutLoading || isSubmittingRef.current ? (
@@ -2784,7 +3584,7 @@ const RetailPos = () => {
                                                 Processing...
                                             </div>
                                         ) : (
-                                            "Confirm Full Credit"
+                                            isEditMode ? `Update Bill #${billNumber} with Full Credit` : "Confirm Full Credit"
                                         )}
                                     </button>
                                 </div>
@@ -2794,7 +3594,7 @@ const RetailPos = () => {
                 </div>
             )}
 
-            {/* Price Edit Modal */}
+            {/* ─── PRICE EDIT MODAL ────────────────────────────────────────────── */}
             {showEditPriceModal && selectedEditItem && (
                 <div
                     className="fixed inset-0 bg-black/50 z-[100] flex items-center justify-center p-4 backdrop-blur-sm"

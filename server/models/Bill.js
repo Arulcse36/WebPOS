@@ -29,35 +29,7 @@ const paymentSchema = new mongoose.Schema({
   }
 });
 
-// Barcode details schema for items
-const barcodeDetailsSchema = new mongoose.Schema({
-  barcodeId: {
-    type: mongoose.Schema.Types.ObjectId,
-    ref: 'Barcode'
-  },
-  barcode: {
-    type: String,
-    default: null
-  },
-  expiryDate: {
-    type: Date,
-    default: null
-  },
-  mrp: {
-    type: Number,
-    default: null
-  },
-  retailRate: {
-    type: Number,
-    default: null
-  },
-  wholesaleRate: {
-    type: Number,
-    default: null
-  }
-}, { _id: false });
-
-// Item schema with barcode support
+// ✅ Item schema with ALL fields - including uom
 const itemSchema = new mongoose.Schema({
   productId: {
     type: mongoose.Schema.Types.ObjectId,
@@ -83,7 +55,10 @@ const itemSchema = new mongoose.Schema({
     required: true,
     min: 0
   },
-  // Barcode fields
+  uom: {
+    type: String,
+    default: 'NOS'
+  },
   barcode: {
     type: String,
     default: null
@@ -94,13 +69,12 @@ const itemSchema = new mongoose.Schema({
     default: null
   },
   barcodeDetails: {
-    type: barcodeDetailsSchema,
+    type: mongoose.Schema.Types.Mixed,  // ✅ Use Mixed instead of nested schema
     default: null
   }
 }, { _id: false });
 
 const billSchema = new mongoose.Schema({
-  // ✅ COMPANY ID
   companyId: {
     type: mongoose.Schema.Types.ObjectId,
     ref: 'Company',
@@ -115,7 +89,8 @@ const billSchema = new mongoose.Schema({
   items: [itemSchema],
   subtotal: {
     type: Number,
-    required: true
+    required: true,
+    default: 0
   },
   discount: {
     type: Number,
@@ -127,7 +102,8 @@ const billSchema = new mongoose.Schema({
   },
   total: {
     type: Number,
-    required: true
+    required: true,
+    default: 0
   },
   paidAmount: {
     type: Number,
@@ -162,12 +138,25 @@ const billSchema = new mongoose.Schema({
   customer: {
     customerId: {
       type: mongoose.Schema.Types.ObjectId,
-      ref: 'Customer'
+      ref: 'Customer',
+      default: null
     },
-    name: String,
-    phone: String,
-    email: String,
-    address: String
+    name: {
+      type: String,
+      default: 'Walk-in Customer'
+    },
+    phone: {
+      type: String,
+      default: ''
+    },
+    email: {
+      type: String,
+      default: ''
+    },
+    address: {
+      type: String,
+      default: ''
+    }
   },
   status: {
     type: String,
@@ -182,11 +171,11 @@ const billSchema = new mongoose.Schema({
     type: String,
     default: ''
   },
-  cancelledAt: Date,
-  
-  // PAYMENT HISTORY
+  cancelledAt: {
+    type: Date,
+    default: null
+  },
   paymentHistory: [paymentSchema],
-  
   createdAt: {
     type: Date,
     default: Date.now
@@ -197,41 +186,44 @@ const billSchema = new mongoose.Schema({
   }
 });
 
-// ✅ TOTAL CALCULATION
+// ✅ FIXED: TOTAL CALCULATION - PRESERVES ALL ITEM FIELDS
 billSchema.pre('save', function() {
+  // ✅ PRESERVE all item fields - only recalculate total
   this.items = this.items.map(item => {
-    // Ensure barcodeDetails is properly structured
-    if (item.barcodeDetails && typeof item.barcodeDetails === 'object') {
-      // If barcodeDetails is provided, make sure it has the correct structure
-      item.barcodeDetails = {
-        barcodeId: item.barcodeDetails.barcodeId || null,
-        barcode: item.barcodeDetails.barcode || null,
-        expiryDate: item.barcodeDetails.expiryDate || null,
-        mrp: item.barcodeDetails.mrp || null,
-        retailRate: item.barcodeDetails.retailRate || null,
-        wholesaleRate: item.barcodeDetails.wholesaleRate || null
-      };
-    }
-    
     return {
-      ...item.toObject(),
-      total: item.quantity * item.price
+      productId: item.productId,
+      productName: item.productName,
+      quantity: item.quantity,
+      price: item.price,
+      total: item.quantity * item.price,
+      uom: item.uom || 'NOS',
+      barcode: item.barcode || null,
+      barcodeId: item.barcodeId || null,
+      barcodeDetails: item.barcodeDetails || null
     };
   });
 
+  // Calculate totals
   this.subtotal = this.items.reduce((sum, i) => sum + i.total, 0);
   this.discountAmount = (this.subtotal * this.discount) / 100;
   this.total = this.subtotal - this.discountAmount;
+  
+  // Round to 2 decimal places
+  this.subtotal = Math.round((this.subtotal + Number.EPSILON) * 100) / 100;
+  this.discountAmount = Math.round((this.discountAmount + Number.EPSILON) * 100) / 100;
+  this.total = Math.round((this.total + Number.EPSILON) * 100) / 100;
+  
+  // Ensure no negative values
+  this.subtotal = Math.max(0, this.subtotal);
+  this.discountAmount = Math.max(0, this.discountAmount);
+  this.total = Math.max(0, this.total);
 });
 
-// ✅ Add indexes for better query performance
+// Indexes
 billSchema.index({ companyId: 1, billNumber: 1 }, { unique: true });
 billSchema.index({ companyId: 1, billDate: -1 });
 billSchema.index({ companyId: 1, 'customer.name': 1 });
-// Add index for barcode lookups
 billSchema.index({ 'items.barcodeId': 1 });
 billSchema.index({ 'items.barcode': 1 });
-// Add index for expiry date queries
-billSchema.index({ 'items.barcodeDetails.expiryDate': 1 });
 
 module.exports = mongoose.model('Bill', billSchema);

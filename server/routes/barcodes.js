@@ -77,7 +77,7 @@ router.get('/:id', async (req, res) => {
     }
 });
 
-// Get barcode by barcode number
+// Get barcode by barcode number (returns first active one)
 router.get('/lookup/:barcode', async (req, res) => {
     try {
         const { companyId } = req.query;
@@ -86,6 +86,8 @@ router.get('/lookup/:barcode', async (req, res) => {
             return res.status(400).json({ message: 'companyId is required' });
         }
 
+        // Returns the first active barcode with this number
+        // If you want to return all, use find() instead of findOne()
         const barcode = await Barcode.findOne({ 
             barcode: req.params.barcode, 
             companyId,
@@ -100,6 +102,28 @@ router.get('/lookup/:barcode', async (req, res) => {
     } catch (error) {
         console.error('Error looking up barcode:', error);
         res.status(500).json({ message: 'Failed to lookup barcode' });
+    }
+});
+
+// Get all barcodes by barcode number (returns all active ones)
+router.get('/lookup-all/:barcode', async (req, res) => {
+    try {
+        const { companyId } = req.query;
+        
+        if (!companyId) {
+            return res.status(400).json({ message: 'companyId is required' });
+        }
+
+        const barcodes = await Barcode.find({ 
+            barcode: req.params.barcode, 
+            companyId,
+            isActive: true 
+        }).populate('productId');
+
+        res.json(barcodes);
+    } catch (error) {
+        console.error('Error looking up barcodes:', error);
+        res.status(500).json({ message: 'Failed to lookup barcodes' });
     }
 });
 
@@ -131,11 +155,11 @@ router.post('/', async (req, res) => {
             return res.status(404).json({ message: 'Product not found' });
         }
 
-        // Check if barcode already exists
-        const existingBarcode = await Barcode.findOne({ barcode, companyId });
-        if (existingBarcode) {
-            return res.status(400).json({ message: 'Barcode already exists' });
-        }
+        // REMOVE THIS DUPLICATE CHECK:
+        // const existingBarcode = await Barcode.findOne({ barcode, companyId });
+        // if (existingBarcode) {
+        //     return res.status(400).json({ message: 'Barcode already exists' });
+        // }
 
         const newBarcode = new Barcode({
             companyId,
@@ -159,6 +183,14 @@ router.post('/', async (req, res) => {
         res.status(201).json(populated);
     } catch (error) {
         console.error('Error creating barcode:', error);
+        
+        // Handle duplicate key error (if you have a composite unique index)
+        if (error.code === 11000) {
+            return res.status(400).json({ 
+                message: 'Duplicate barcode for this product. Please use a different barcode.' 
+            });
+        }
+        
         res.status(500).json({ message: 'Failed to create barcode' });
     }
 });
@@ -184,17 +216,17 @@ router.put('/:id', async (req, res) => {
             return res.status(404).json({ message: 'Barcode not found' });
         }
 
-        // Check if barcode number conflict (if changing)
-        if (barcode && barcode !== existingBarcode.barcode) {
-            const conflict = await Barcode.findOne({ 
-                barcode, 
-                companyId: existingBarcode.companyId,
-                _id: { $ne: req.params.id }
-            });
-            if (conflict) {
-                return res.status(400).json({ message: 'Barcode already exists' });
-            }
-        }
+        // REMOVE THIS DUPLICATE CHECK:
+        // if (barcode && barcode !== existingBarcode.barcode) {
+        //     const conflict = await Barcode.findOne({ 
+        //         barcode, 
+        //         companyId: existingBarcode.companyId,
+        //         _id: { $ne: req.params.id }
+        //     });
+        //     if (conflict) {
+        //         return res.status(400).json({ message: 'Barcode already exists' });
+        //     }
+        // }
 
         // Check if product exists (if changing)
         if (productId && productId !== existingBarcode.productId.toString()) {
@@ -225,6 +257,14 @@ router.put('/:id', async (req, res) => {
         res.json(updated);
     } catch (error) {
         console.error('Error updating barcode:', error);
+        
+        // Handle duplicate key error (if you have a composite unique index)
+        if (error.code === 11000) {
+            return res.status(400).json({ 
+                message: 'Duplicate barcode for this product. Please use a different barcode.' 
+            });
+        }
+        
         res.status(500).json({ message: 'Failed to update barcode' });
     }
 });
@@ -267,15 +307,15 @@ router.post('/bulk', async (req, res) => {
                     continue;
                 }
 
-                // Check if barcode already exists
-                const existing = await Barcode.findOne({ 
-                    barcode: item.barcode, 
-                    companyId 
-                });
-                if (existing) {
-                    results.failed.push({ barcode: item.barcode, error: 'Barcode already exists' });
-                    continue;
-                }
+                // REMOVE THIS DUPLICATE CHECK:
+                // const existing = await Barcode.findOne({ 
+                //     barcode: item.barcode, 
+                //     companyId 
+                // });
+                // if (existing) {
+                //     results.failed.push({ barcode: item.barcode, error: 'Barcode already exists' });
+                //     continue;
+                // }
 
                 const newBarcode = new Barcode({
                     companyId,
@@ -305,6 +345,53 @@ router.post('/bulk', async (req, res) => {
     } catch (error) {
         console.error('Error bulk importing barcodes:', error);
         res.status(500).json({ message: 'Failed to import barcodes' });
+    }
+});
+
+// NEW: Get all duplicate barcodes (for reporting)
+router.get('/duplicates', async (req, res) => {
+    try {
+        const { companyId } = req.query;
+        
+        if (!companyId) {
+            return res.status(400).json({ message: 'companyId is required' });
+        }
+
+        const duplicates = await Barcode.aggregate([
+            {
+                $match: { companyId: companyId }
+            },
+            {
+                $group: {
+                    _id: { barcode: "$barcode", productId: "$productId" },
+                    count: { $sum: 1 },
+                    barcodes: { $push: "$$ROOT" }
+                }
+            },
+            {
+                $match: { count: { $gt: 1 } }
+            },
+            {
+                $project: {
+                    barcode: "$_id.barcode",
+                    productId: "$_id.productId",
+                    count: 1,
+                    barcodes: 1
+                }
+            }
+        ]);
+
+        // Populate product details
+        for (let dup of duplicates) {
+            const product = await Product.findById(dup.productId);
+            dup.productName = product ? product.name : 'Unknown';
+            dup.productCode = product ? product.productCode : 'Unknown';
+        }
+
+        res.json(duplicates);
+    } catch (error) {
+        console.error('Error finding duplicate barcodes:', error);
+        res.status(500).json({ message: 'Failed to find duplicate barcodes' });
     }
 });
 

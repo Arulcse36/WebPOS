@@ -15,7 +15,7 @@ const barcodeSchema = new mongoose.Schema({
     barcode: {
         type: String,
         required: true,
-        unique: true,
+        // REMOVED: unique: true,
         trim: true
     },
     expiryDate: {
@@ -49,5 +49,9 @@ const barcodeSchema = new mongoose.Schema({
 barcodeSchema.index({ companyId: 1, barcode: 1 });
 barcodeSchema.index({ companyId: 1, productId: 1 });
 barcodeSchema.index({ expiryDate: 1 });
+
+// Optional: If you want to prevent duplicate barcodes for the same product
+// but allow duplicates across different products, uncomment this:
+// barcodeSchema.index({ companyId: 1, productId: 1, barcode: 1 }, { unique: true });
 
 module.exports = mongoose.model('Barcode', barcodeSchema);

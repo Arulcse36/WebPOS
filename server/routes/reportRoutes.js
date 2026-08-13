@@ -17,72 +17,30 @@ router.get('/bills', async (req, res) => {
 
     console.log("Report request received with parameters:", req.query);
 
-    let startDate, endDate;
-    const now = new Date();
-
-    if (type === 'daily') {
-      startDate = new Date(now);
-      startDate.setHours(0, 0, 0, 0);
-      endDate = new Date(now);
-      endDate.setHours(23, 59, 59, 999);
-    } else if (type === 'weekly') {
-      startDate = new Date(now);
-      startDate.setDate(now.getDate() - 7);
-      startDate.setHours(0, 0, 0, 0);
-      endDate = new Date(now);
-      endDate.setHours(23, 59, 59, 999);
-    } else if (type === 'all') {
-      startDate = new Date(2000, 0, 1);
-      startDate.setHours(0, 0, 0, 0);
-      endDate = new Date(now);
-      endDate.setHours(23, 59, 59, 999);
-    } else if (type === 'monthly') {
-      startDate = new Date(now.getFullYear(), now.getMonth(), 1);
-      startDate.setHours(0, 0, 0, 0);
-      endDate = new Date(now);
-      endDate.setHours(23, 59, 59, 999);
-    } else if (type === 'custom') {
-      if (!from || !to) {
-        return res.status(400).json({
-          success: false,
-          error: "From & To dates are required for custom report"
-        });
-      }
-      startDate = new Date(from);
-      startDate.setHours(0, 0, 0, 0);
-      endDate = new Date(to);
-      endDate.setHours(23, 59, 59, 999);
-    } else {
+    // Build date range
+    const dateRange = buildDateRange(type, from, to);
+    if (!dateRange) {
       return res.status(400).json({
         success: false,
-        error: "Invalid type. Use: daily, weekly, monthly, or custom"
+        error: "Invalid type. Use: daily, weekly, monthly, all, or custom"
       });
     }
 
-    let query = {
+    // Build query
+    const query = {
       companyId: companyId,
-      billDate: { $gte: startDate, $lte: endDate }
+      billDate: dateRange
     };
 
-    if (customer && customer !== '' && customer !== 'All Customers') {
-      if (customer === 'Walk-in') {
-        query.$or = [
-          { 'customer.name': { $exists: false } },
-          { 'customer.name': null },
-          { 'customer.name': '' },
-          { 'customer.name': 'Walk-in' }
-        ];
-      } else {
-        query['customer.name'] = customer;
-      }
-    }
+    // Add customer filter if specified
+    addCustomerFilter(query, customer);
 
-    // ✅ MODIFY THIS: Populate product details for each item
+    // Fetch bills with populated product details
     const bills = await Bill.find(query)
       .populate({
         path: 'items.productId',
         model: 'Product',
-        select: 'name productCode uom', // Only get the fields we need
+        select: 'name productCode uom',
         populate: {
           path: 'uom',
           select: 'name'
@@ -90,82 +48,15 @@ router.get('/bills', async (req, res) => {
       })
       .sort({ billNumber: -1 });
 
-    let grandTotal = 0;
-    let totalDiscount = 0;
-    let totalPaidFromBill = 0;
-    let totalPaidFromHistory = 0;
-    let totalCombinedPaid = 0;
-    let totalCombinedDue = 0;
-    let totalItems = 0;
-
-    const formattedBills = bills.map(bill => {
-      const itemCount = bill.items.reduce((sum, i) => sum + i.quantity, 0);
-      const paidFromHistory = (bill.paymentHistory || []).reduce((sum, p) => sum + p.amount, 0);
-      const combinedPaid = (bill.paidAmount || 0) + paidFromHistory;
-      const combinedDue = Math.max(0, (bill.total || 0) - combinedPaid);
-
-      grandTotal += bill.total || 0;
-      totalDiscount += bill.discountAmount || 0;
-      totalPaidFromBill += bill.paidAmount || 0;
-      totalPaidFromHistory += paidFromHistory;
-      totalCombinedPaid += combinedPaid;
-      totalCombinedDue += combinedDue;
-      totalItems += itemCount;
-
-      // ✅ Format items with product names from populated data
-      const formattedItems = bill.items.map(item => ({
-        productId: item.productId?._id || item.productId,
-        name: item.productId?.name || 'Unknown Product',
-        productCode: item.productId?.productCode,
-        uom: item.productId?.uom?.name || item.uom || null,
-        quantity: item.quantity,
-        price: item.price,
-        total: item.total
-      }));
-
-      
-
-      return {
-        _id: bill._id,
-        id: bill._id,
-        billNumber: bill.billNumber,
-        date: bill.billDate,
-        customer: bill.customer?.name || "Walk-in",
-        customerPhone: bill.customer?.phone,
-        paymentMethod: bill.paymentMethod,
-        rateType: bill.rateType || 'retail', // ✅ ADD THIS - Include rateType with default value
-        itemCount,
-        total: bill.total,
-        discount: bill.discount,
-        discountAmount: bill.discountAmount,
-        paidOriginal: bill.paidAmount,
-        dueOriginal: bill.dueAmount,
-        paidFromHistory: paidFromHistory,
-        paid: combinedPaid,
-        due: combinedDue,
-        items: formattedItems, // ✅ Now includes product names
-        subtotal: bill.subtotal,
-        cashPaid: bill.cashPaid,
-        upiPaid: bill.upiPaid,
-        status: bill.status,
-        paymentHistory: bill.paymentHistory
-      };
-    });
+    // Process bills and calculate summaries
+    const result = processBills(bills);
 
     res.json({
       success: true,
       count: bills.length,
       filter: customer || 'All Customers',
-      summary: {
-        grandTotal,
-        totalDiscount,
-        totalPaidFromBill,
-        totalPaidFromHistory,
-        totalPaid: totalCombinedPaid,
-        totalDue: totalCombinedDue,
-        totalItems
-      },
-      bills: formattedBills
+      summary: result.summary,
+      bills: result.formattedBills
     });
 
   } catch (error) {
@@ -177,12 +68,154 @@ router.get('/bills', async (req, res) => {
     });
   }
 });
-// ✅ NEW ROUTE: Get single bill by ID test
+
+// Helper function to build date range
+function buildDateRange(type, from, to) {
+  const now = new Date();
+  let startDate, endDate;
+
+  switch (type) {
+    case 'daily':
+      startDate = new Date(now);
+      startDate.setHours(0, 0, 0, 0);
+      endDate = new Date(now);
+      endDate.setHours(23, 59, 59, 999);
+      break;
+
+    case 'weekly':
+      startDate = new Date(now);
+      startDate.setDate(now.getDate() - 7);
+      startDate.setHours(0, 0, 0, 0);
+      endDate = new Date(now);
+      endDate.setHours(23, 59, 59, 999);
+      break;
+
+    case 'monthly':
+      startDate = new Date(now.getFullYear(), now.getMonth(), 1);
+      startDate.setHours(0, 0, 0, 0);
+      endDate = new Date(now);
+      endDate.setHours(23, 59, 59, 999);
+      break;
+
+    case 'all':
+      startDate = new Date(2000, 0, 1);
+      startDate.setHours(0, 0, 0, 0);
+      endDate = new Date(now);
+      endDate.setHours(23, 59, 59, 999);
+      break;
+
+    case 'custom':
+      if (!from || !to) {
+        return null;
+      }
+      startDate = new Date(from);
+      startDate.setHours(0, 0, 0, 0);
+      endDate = new Date(to);
+      endDate.setHours(23, 59, 59, 999);
+      break;
+
+    default:
+      return null;
+  }
+
+  return { $gte: startDate, $lte: endDate };
+}
+
+// Helper function to add customer filter
+function addCustomerFilter(query, customer) {
+  if (!customer || customer === '' || customer === 'All Customers') {
+    return;
+  }
+
+  if (customer === 'Walk-in') {
+    query.$or = [
+      { 'customer.name': { $exists: false } },
+      { 'customer.name': null },
+      { 'customer.name': '' },
+      { 'customer.name': 'Walk-in' }
+    ];
+  } else {
+    query['customer.name'] = customer;
+  }
+}
+
+// Helper function to process bills and calculate summaries
+function processBills(bills) {
+  const summary = {
+    grandTotal: 0,
+    totalDiscount: 0,
+    totalPaidFromBill: 0,
+    totalPaidFromHistory: 0,
+    totalPaid: 0,
+    totalDue: 0,
+    totalItems: 0
+  };
+
+  const formattedBills = bills.map(bill => {
+    // Calculate payment details
+    const paidFromHistory = (bill.paymentHistory || []).reduce((sum, p) => sum + p.amount, 0);
+    const paidDuringBilling = bill.paidAmount || 0;
+    const totalPaid = paidDuringBilling + paidFromHistory;
+    const totalDue = Math.max(0, (bill.total || 0) - totalPaid);
+
+    // Calculate item count
+    const itemCount = bill.items.reduce((sum, i) => sum + i.quantity, 0);
+
+    // Update summary
+    summary.grandTotal += bill.total || 0;
+    summary.totalDiscount += bill.discountAmount || 0;
+    summary.totalPaidFromBill += paidDuringBilling;
+    summary.totalPaidFromHistory += paidFromHistory;
+    summary.totalPaid += totalPaid;
+    summary.totalDue += totalDue;
+    summary.totalItems += itemCount;
+
+    // Format items with product names from populated data
+    const formattedItems = bill.items.map(item => ({
+      productId: item.productId?._id || item.productId,
+      name: item.productId?.name || 'Unknown Product',
+      productCode: item.productId?.productCode,
+      uom: item.productId?.uom?.name || item.uom || null,
+      quantity: item.quantity,
+      price: item.price,
+      total: item.total
+    }));
+
+    // Return formatted bill
+    return {
+      _id: bill._id,
+      id: bill._id,
+      billNumber: bill.billNumber,
+      date: bill.billDate,
+      customer: bill.customer?.name || "Walk-in",
+      customerPhone: bill.customer?.phone,
+      paymentMethod: bill.paymentMethod,
+      rateType: bill.rateType || 'retail',
+      itemCount,
+      total: bill.total,
+      discount: bill.discount,
+      discountAmount: bill.discountAmount,
+      OriginalPaid: paidDuringBilling,  // Keep as OriginalPaid for frontend compatibility
+      OriginalDue: bill.dueAmount || 0,  // Keep as OriginalDue for frontend compatibility
+      paidFromHistory: paidFromHistory,  // Keep as paidFromHistory for frontend compatibility
+      currentDue: totalDue,              // Keep as currentDue for frontend compatibility
+      items: formattedItems,
+      subtotal: bill.subtotal,
+      cashPaid: bill.cashPaid,
+      upiPaid: bill.upiPaid,
+      status: bill.status,
+      paymentHistory: bill.paymentHistory
+    };
+  });
+
+  return { summary, formattedBills };
+}
+
+// ✅ NEW ROUTE: Get single bill by ID
 router.get('/bills/:id', async (req, res) => {
   try {
     const { id } = req.params;
     const { companyId } = req.query;
-
 
     if (!companyId) {
       return res.status(400).json({
@@ -226,7 +259,7 @@ router.get('/bills/:id', async (req, res) => {
       paymentMethod: bill.paymentMethod,
       itemCount,
       total: bill.total,
-      salesType: bill.rateType, // Include rateType with default value
+      salesType: bill.rateType,
       discount: bill.discount,
       discountAmount: bill.discountAmount,
       paidOriginal: bill.paidAmount,
@@ -266,6 +299,46 @@ router.get('/bills/:id', async (req, res) => {
   }
 });
 
+// ✅ NEW API: Get unique customers for filter
+router.get('/customers', async (req, res) => {
+  try {
+    const { companyId } = req.query;
+
+    if (!companyId) {
+      return res.status(400).json({
+        success: false,
+        error: "Company ID required"
+      });
+    }
+
+    // Get distinct customer names from bills
+    const customerNames = await Bill.distinct('customer.name', {
+      companyId: new mongoose.Types.ObjectId(companyId),
+      'customer.name': { $ne: null }
+    });
+
+    // Filter out empty strings and sort
+    const filteredCustomers = customerNames
+      .filter(name => name && name.trim() !== '' && name !== 'Walk-in')
+      .sort();
+
+    // Add Walk-in as first option
+    const customers = ['Walk-in', ...filteredCustomers];
+
+    res.json({
+      success: true,
+      customers: customers
+    });
+
+  } catch (error) {
+    console.error("Error fetching customers:", error);
+    res.status(500).json({
+      success: false,
+      error: error.message
+    });
+  }
+});
+
 // ✅ NEW API: Get Collection by Date Range
 router.get('/collection-by-date', async (req, res) => {
   try {
@@ -277,6 +350,8 @@ router.get('/collection-by-date', async (req, res) => {
         error: "Company ID required"
       });
     }
+
+    console.log("Collection by date request received with parameters:", req.query);
 
     let startDate, endDate;
 
@@ -778,7 +853,7 @@ router.get('/dashboard-analytics', async (req, res) => {
       dailyTrends
     });
 
-    console.log("Dashboard analytics generated successfully for companyId:", topProducts);
+    console.log("Dashboard analytics generated successfully");
 
   } catch (error) {
     console.error("Dashboard analytics error:", error);

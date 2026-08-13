@@ -19,6 +19,7 @@ const paymentReportRoutes = require("./routes/paymentReportRoutes");
 const expenseTransactionRoutes = require("./routes/expenseTransactionRoutes");
 const seedRoutes = require("./routes/seedGrocessoryRoutes");
 const barcodeRoutes = require('./routes/barcodes');
+const estimateRoutes = require('./routes/estimateRoutes');
 
 // ==================== MODEL IMPORTS ====================
 const Invoice = require("./models/Invoice");
@@ -49,6 +50,7 @@ app.use("/reports", reportRoutes);
 app.use("/uoms", uomRoutes);
 app.use("/users", userRoutes);
 app.use('/barcodes', barcodeRoutes);
+app.use('/estimates', estimateRoutes);
 
 // Seed route last
 app.use("/", seedRoutes);

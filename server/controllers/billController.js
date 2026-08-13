@@ -736,97 +736,97 @@ exports.getBillById = async (req, res) => {
   }
 };
 
-// ✅ GET BILL BY NUMBER
-exports.getBillByNumber = async (req, res) => {
-  try {
-    const { billNumber } = req.params;
-    const { companyId } = req.query;
+// // ✅ GET BILL BY NUMBER
+// exports.getBillByNumber = async (req, res) => {
+//   try {
+//     const { billNumber } = req.params;
+//     const { companyId } = req.query;
 
-    if (!companyId) {
-      return res.status(400).json({
-        success: false,
-        message: "Company ID required"
-      });
-    }
+//     if (!companyId) {
+//       return res.status(400).json({
+//         success: false,
+//         message: "Company ID required"
+//       });
+//     }
 
-    const bill = await Bill.findOne({ billNumber, companyId });
+//     const bill = await Bill.findOne({ billNumber, companyId });
 
-    if (!bill) {
-      return res.status(404).json({
-        success: false,
-        message: "Bill not found"
-      });
-    }
+//     if (!bill) {
+//       return res.status(404).json({
+//         success: false,
+//         message: "Bill not found"
+//       });
+//     }
 
-    res.json({
-      success: true,
-      bill
-    });
+//     res.json({
+//       success: true,
+//       bill
+//     });
 
-  } catch (error) {
-    console.error("Get bill error:", error);
-    res.status(500).json({
-      success: false,
-      message: "Failed to fetch bill"
-    });
-  }
-};
+//   } catch (error) {
+//     console.error("Get bill error:", error);
+//     res.status(500).json({
+//       success: false,
+//       message: "Failed to fetch bill"
+//     });
+//   }
+// };
 
 // ✅ CANCEL BILL
-exports.cancelBill = async (req, res) => {
-  try {
-    const { id } = req.params;
-    const { companyId } = req.query;
-    const { reason } = req.body;
+// exports.cancelBill = async (req, res) => {
+//   try {
+//     const { id } = req.params;
+//     const { companyId } = req.query;
+//     const { reason } = req.body;
 
-    if (!companyId) {
-      return res.status(400).json({
-        success: false,
-        message: "Company ID required"
-      });
-    }
+//     if (!companyId) {
+//       return res.status(400).json({
+//         success: false,
+//         message: "Company ID required"
+//       });
+//     }
 
-    const bill = await Bill.findOne({ _id: id, companyId });
+//     const bill = await Bill.findOne({ _id: id, companyId });
 
-    if (!bill) throw new Error("Bill not found");
-    if (bill.status === "cancelled") throw new Error("Already cancelled");
+//     if (!bill) throw new Error("Bill not found");
+//     if (bill.status === "cancelled") throw new Error("Already cancelled");
 
-    // Restore stock
-    for (const item of bill.items) {
-      await Product.findOneAndUpdate(
-        { _id: item.productId, companyId },
-        { $inc: { stock: item.quantity } }
-      );
-    }
+//     // Restore stock
+//     for (const item of bill.items) {
+//       await Product.findOneAndUpdate(
+//         { _id: item.productId, companyId },
+//         { $inc: { stock: item.quantity } }
+//       );
+//     }
 
-    // Update customer due
-    if (bill.customer.customerId && bill.dueAmount > 0) {
-      await Customer.findOneAndUpdate(
-        { _id: bill.customer.customerId, companyId },
-        { $inc: { totalDue: -bill.dueAmount } }
-      );
-    }
+//     // Update customer due
+//     if (bill.customer.customerId && bill.dueAmount > 0) {
+//       await Customer.findOneAndUpdate(
+//         { _id: bill.customer.customerId, companyId },
+//         { $inc: { totalDue: -bill.dueAmount } }
+//       );
+//     }
 
-    bill.status = "cancelled";
-    bill.notes = reason || bill.notes;
-    bill.cancelledAt = new Date();
+//     bill.status = "cancelled";
+//     bill.notes = reason || bill.notes;
+//     bill.cancelledAt = new Date();
 
-    await bill.save();
+//     await bill.save();
 
-    res.json({
-      success: true,
-      message: "Bill cancelled successfully",
-      bill
-    });
+//     res.json({
+//       success: true,
+//       message: "Bill cancelled successfully",
+//       bill
+//     });
 
-  } catch (error) {
-    console.error("Cancel bill error:", error);
-    res.status(500).json({
-      success: false,
-      message: error.message
-    });
-  }
-};
+//   } catch (error) {
+//     console.error("Cancel bill error:", error);
+//     res.status(500).json({
+//       success: false,
+//       message: error.message
+//     });
+//   }
+// };
 
 // ✅ RECORD PAYMENT
 exports.recordPayment = async (req, res) => {
@@ -867,13 +867,17 @@ exports.recordPayment = async (req, res) => {
     }
     bill.paymentHistory.push(paymentRecord);
 
-    // Update paid amount and due amount
-    bill.paidAmount = roundToTwo((bill.paidAmount || 0) + amount);
-    bill.dueAmount = roundToTwo(Math.max(0, (bill.dueAmount || 0) - amount));
+    // // Update paid amount and due amount
+    // bill.paidAmount = roundToTwo((bill.paidAmount || 0) + amount);
+    // bill.dueAmount = roundToTwo(Math.max(0, (bill.dueAmount || 0) - amount));
     
-    // If due amount is 0, mark as completed
-    if (bill.dueAmount === 0) {
+   
+    const HistoryPaid = bill.paymentHistory.reduce((sum, payment) => sum + payment.amount, 0);
+    if(HistoryPaid + bill.paidAmount == bill.total) {
       bill.status = "completed";
+    }
+    else{
+        bill.status = "pending";
     }
 
     bill.updatedAt = new Date();
@@ -935,13 +939,22 @@ exports.deletePayment = async (req, res) => {
     const deletedPayment = bill.paymentHistory[index];
     bill.paymentHistory.splice(index, 1);
 
-    // Update paid amount and due amount
-    bill.paidAmount = roundToTwo(Math.max(0, (bill.paidAmount || 0) - deletedPayment.amount));
-    bill.dueAmount = roundToTwo((bill.dueAmount || 0) + deletedPayment.amount);
+    // // Update paid amount and due amount
+    // bill.paidAmount = roundToTwo(Math.max(0, (bill.paidAmount || 0) - deletedPayment.amount));
+    // bill.dueAmount = roundToTwo((bill.dueAmount || 0) + deletedPayment.amount);
     
-    // Update status if needed
-    if (bill.dueAmount > 0) {
-      bill.status = "pending";
+    // // Update status if needed
+    // if (bill.dueAmount > 0) {
+    //   bill.status = "pending";
+    // }
+
+
+ const HistoryPaid = bill.paymentHistory.reduce((sum, payment) => sum + payment.amount, 0);
+    if(HistoryPaid + bill.paidAmount == bill.total) {
+      bill.status = "completed";
+    }
+    else{
+        bill.status = "pending";
     }
 
     await bill.save();
@@ -1191,5 +1204,137 @@ exports.emailBill = async (req, res) => {
       success: false,
       message: error.message
     });
+  }
+};
+
+
+// Add this function to billController.js
+
+// ✅ CREATE BILL FROM ESTIMATE
+exports.createBillFromEstimate = async (estimateData, companyId) => {
+  try {
+    const {
+      items,
+      discount,
+      discountAmount,
+      total,
+      customerId,
+      customerName,
+      customerPhone,
+      customerEmail,
+      customerAddress,
+      rateType,
+      notes,
+      paymentMethod,
+      paidAmount,
+      dueAmount,
+      cashPaid,
+      upiPaid
+    } = estimateData;
+
+    // Validate items
+    if (!items || items.length === 0) {
+      throw new Error("No items in the estimate");
+    }
+
+    // Check stock
+    for (const item of items) {
+      const product = await Product.findOne({ _id: item.productId, companyId });
+      if (!product) throw new Error(`Product not found: ${item.productId}`);
+
+      // Check stock only if product has stock field
+      if (product.stock !== undefined && product.stock < item.quantity) {
+        throw new Error(`Insufficient stock for ${product.name}. Available: ${product.stock}, Requested: ${item.quantity}`);
+      }
+    }
+
+    // Prepare items with rounded values
+    const billItems = items.map((item) => ({
+      productId: item.productId,
+      productName: item.productName,
+      quantity: item.quantity,
+      price: roundToTwo(item.price),
+      total: roundToTwo(item.quantity * item.price),
+      uom: item.uom || 'NOS',
+      barcode: item.barcode || null,
+      barcodeId: item.barcodeId || null,
+      barcodeDetails: item.barcodeDetails || null
+    }));
+
+    const subtotal = roundToTwo(billItems.reduce((sum, i) => sum + i.total, 0));
+    const finalDiscountAmount = discountAmount
+      ? roundToTwo(discountAmount)
+      : roundToTwo((subtotal * (discount || 0)) / 100);
+    const finalTotal = total
+      ? roundToTwo(total)
+      : roundToTwo(subtotal - finalDiscountAmount);
+
+    // Customer
+    let customerDetails = {
+      customerId: null,
+      name: customerName || "Walk-in Customer",
+      phone: customerPhone || "",
+      email: customerEmail || "",
+      address: customerAddress || ""
+    };
+
+    if (customerId) {
+      const customer = await Customer.findOne({ _id: customerId, companyId });
+      if (customer) {
+        customerDetails = {
+          customerId: customer._id,
+          name: customer.name,
+          phone: customer.phone,
+          email: customer.email,
+          address: customer.address
+        };
+      }
+    }
+
+    const billNumber = await getNextBillNumber(companyId);
+    
+    const bill = new Bill({
+      companyId,
+      billNumber,
+      items: billItems,
+      subtotal,
+      rateType: rateType || 'retail',
+      discount: roundToTwo(discount || 0),
+      discountAmount: finalDiscountAmount,
+      total: finalTotal,
+      paidAmount: roundToTwo(paidAmount || 0),
+      dueAmount: roundToTwo(dueAmount || finalTotal),
+      cashPaid: roundToTwo(cashPaid || 0),
+      upiPaid: roundToTwo(upiPaid || 0),
+      paymentMethod: paymentMethod || 'cash',
+      customer: customerDetails,
+      status: (dueAmount || finalTotal) === 0 ? "completed" : "pending",
+      billDate: new Date(),
+      notes: notes || ""
+    });
+
+    await bill.save();
+
+    // Update stock
+    for (const item of items) {
+      await Product.findOneAndUpdate(
+        { _id: item.productId, companyId },
+        { $inc: { stock: -item.quantity } }
+      );
+    }
+
+    // Update customer due
+    if (customerId && bill.dueAmount > 0) {
+      await Customer.findOneAndUpdate(
+        { _id: customerId, companyId },
+        { $inc: { totalDue: bill.dueAmount } }
+      );
+    }
+
+    return { success: true, bill };
+
+  } catch (error) {
+    console.error("Create bill from estimate error:", error);
+    throw error;
   }
 };

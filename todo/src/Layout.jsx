@@ -350,6 +350,11 @@ const SidebarContent = ({
         🛍️ Retail POS
       </NavLink>
 
+      {/* 📋 Estimates Link - NEW */}
+      <NavLink to="/estimates" className={({ isActive }) => menuItemClass(isActive)} onClick={closeAll}>
+        📋 Estimates
+      </NavLink>
+
       <ReportsMenu
         open={openReports}
         toggle={() => setOpenReports((p) => !p)}

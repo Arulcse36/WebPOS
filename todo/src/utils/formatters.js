@@ -41,3 +41,5 @@ export const formatQuantityDisplay = (qty) => {
   const rounded = Math.round(qty * 1000) / 1000;
   return parseFloat(rounded.toString()).toString();
 };
+
+

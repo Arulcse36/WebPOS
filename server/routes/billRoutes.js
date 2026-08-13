@@ -66,7 +66,7 @@ router.get('/customers', async (req, res) => {
 router.post('/', billController.createBill);
 router.get('/', billController.getBills);
 // router.get('/daily-report', billController.getDailySales);
-router.get('/number/:billNumber', billController.getBillByNumber);
+//router.get('/number/:billNumber', billController.getBillByNumber);
 
 // ✅ ADD REPORT ROUTE - This is what your frontend is calling
 router.get('/reports/bills', billController.getReport);
@@ -74,7 +74,7 @@ router.get('/reports/bills', billController.getReport);
 // Payment routes
 router.post('/:id/payment', billController.recordPayment);
 router.get('/:id/payment-history', billController.getPaymentHistory);
-router.put('/:id/cancel', billController.cancelBill);
+// router.put('/:id/cancel', billController.cancelBill);
 
 // Add this route with your other routes
 router.delete('/:id/payment/:paymentIndex', billController.deletePayment);
