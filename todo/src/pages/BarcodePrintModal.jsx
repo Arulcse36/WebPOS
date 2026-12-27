@@ -501,4 +501,4 @@ const BarcodePrintModal = ({ item, onClose, onError }) => {
     );
 };
 
-export default BarcodePrintModal;                                                          mm  
+export default BarcodePrintModal;                                                          
