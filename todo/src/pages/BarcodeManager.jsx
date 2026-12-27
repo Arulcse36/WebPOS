@@ -2,10 +2,12 @@
 import { useState, useEffect, useCallback, useRef } from "react";
 import axios from "axios";
 import { useSearchParams } from "react-router-dom";
+import BarcodePrintModal from "./BarcodePrintModal";
 
 const API = `${import.meta.env.VITE_API_URL}`;
 
 const BarcodeManager = () => {
+    const [printItem, setPrintItem] = useState(null);
     const companyId = localStorage.getItem("companyId");
     const [searchParams] = useSearchParams();
     const productIdParam = searchParams.get('productId');
@@ -1040,15 +1042,22 @@ const BarcodeManager = () => {
                                                             </span>
                                                         </label>
                                                     </td>
-                                                    <td className="px-3 py-2 text-center">
-                                                        <button
-                                                            onClick={() => editBarcode(barcode)}
-                                                            className="text-blue-600 hover:text-blue-800 p-1 transition"
-                                                            title="Edit"
-                                                        >
-                                                            ✏️ Edit
-                                                        </button>
-                                                    </td>
+                                                   <td className="px-3 py-2 text-center">
+    <button
+        onClick={() => editBarcode(barcode)}
+        className="text-blue-600 hover:text-blue-800 p-1 transition"
+        title="Edit"
+    >
+        ✏️ Edit
+    </button>
+    <button
+        onClick={() => setPrintItem(barcode)}
+        className="text-purple-600 hover:text-purple-800 p-1 ml-2 transition"
+        title="Print labels"
+    >
+        🖨️ Print
+    </button>
+</td>
                                                 </tr>
                                             );
                                         })}
@@ -1085,6 +1094,16 @@ const BarcodeManager = () => {
                         </>
                     )}
                 </div>
+
+
+{/* 4. Just above Add/Edit Modal */}
+{printItem && (
+    <BarcodePrintModal
+        item={printItem}
+        onClose={() => setPrintItem(null)}
+        onError={(msg) => showNotification(msg, 'error')}
+    />
+)}
 
                 {/* Add/Edit Modal */}
                 {showModal && (

@@ -473,6 +473,8 @@ exports.getEstimateById = async (req, res) => {
       updatedAt: estimate.updatedAt
     };
 
+
+    console.log("Fetched estimate:", formattedEstimate);
     res.json(formattedEstimate);
 
   } catch (error) {

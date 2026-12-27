@@ -156,126 +156,698 @@ const EstimatesList = () => {
     }
   };
 
-  // ─── Handle Print Estimate ────────────────────────────────────────────────
-  const handlePrintEstimate = (estimate) => {
-    const printWindow = window.open('', '_blank', 'width=800,height=600');
-    if (!printWindow) {
-      alert('Please allow popups to print the estimate.');
-      return;
+// ─── Handle Print Estimate - A5 Style Format ────────────────────────────────
+const handlePrintEstimate = (estimate) => {
+  const printWindow = window.open('', '_blank', 'width=1000,height=700,toolbars=yes,scrollbars=yes');
+  if (!printWindow) {
+    alert('Please allow popups to print the estimate.');
+    return;
+  }
+
+  const ACCENT = "#4f8a72";
+  const ACCENT_LIGHT = "#eef4f1";
+  const TEXT_DARK = "#1f2937";
+  const TEXT_MUTED = "#6b7280";
+
+  // ─── Helper: Extract customer details ───────────────────────────────────
+  const getCustomerName = (estimate) => {
+    // Check if customer is an object with name property
+    if (estimate.customer && typeof estimate.customer === 'object') {
+      return estimate.customer.name || 'Walk-in Customer';
     }
-
-    const itemsHtml = estimate.items.map((item, idx) => `
-      <tr>
-        <td style="padding: 8px; border-bottom: 1px solid #e5e7eb; text-align: center;">${idx + 1}</td>
-        <td style="padding: 8px; border-bottom: 1px solid #e5e7eb;">${item.productName}</td>
-        <td style="padding: 8px; border-bottom: 1px solid #e5e7eb; text-align: center;">${item.quantity} ${item.uom || 'NOS'}</td>
-        <td style="padding: 8px; border-bottom: 1px solid #e5e7eb; text-align: right;">₹${Number(item.price).toFixed(2)}</td>
-        <td style="padding: 8px; border-bottom: 1px solid #e5e7eb; text-align: right;">₹${Number(item.total).toFixed(2)}</td>
-      </tr>
-    `).join('');
-
-    printWindow.document.write(`
-      <!DOCTYPE html>
-      <html>
-        <head>
-          <title>Estimate #${estimate.estimateNumber}</title>
-          <style>
-            body { font-family: Arial, sans-serif; padding: 40px; color: #1f2937; }
-            .header { text-align: center; border-bottom: 2px solid #6366f1; padding-bottom: 20px; margin-bottom: 20px; }
-            .header h1 { font-size: 24px; margin: 0; color: #4f46e5; }
-            .header p { margin: 5px 0; color: #6b7280; }
-            .info { display: flex; justify-content: space-between; margin-bottom: 20px; }
-            .info-item { margin-bottom: 5px; }
-            .info-item strong { color: #4b5563; }
-            table { width: 100%; border-collapse: collapse; margin: 20px 0; }
-            th { background-color: #f3f4f6; padding: 10px; text-align: left; font-size: 12px; text-transform: uppercase; color: #6b7280; }
-            td { padding: 10px; border-bottom: 1px solid #e5e7eb; }
-            .totals { margin-top: 20px; text-align: right; }
-            .totals p { margin: 5px 0; }
-            .grand-total { font-size: 18px; font-weight: bold; color: #4f46e5; }
-            .footer { margin-top: 40px; text-align: center; color: #9ca3af; font-size: 12px; border-top: 1px solid #e5e7eb; padding-top: 20px; }
-            .status-badge {
-              display: inline-block;
-              padding: 4px 12px;
-              border-radius: 9999px;
-              font-size: 12px;
-              font-weight: 600;
-              background: #e5e7eb;
-              color: #374151;
-            }
-            .status-badge.converted { background: #e9d5ff; color: #6b21a8; }
-            .status-badge.accepted { background: #d1fae5; color: #065f46; }
-            .status-badge.sent { background: #bfdbfe; color: #1e40af; }
-            .status-badge.rejected { background: #fecaca; color: #991b1b; }
-            .status-badge.expired { background: #fde68a; color: #92400e; }
-            @media print {
-              body { padding: 20px; }
-              .no-print { display: none; }
-            }
-          </style>
-        </head>
-        <body>
-          <div class="header">
-            <h1>📋 Estimate #${estimate.estimateNumber}</h1>
-            ${estimate.billNumber ? `<p><strong>Converted to Bill:</strong> #${estimate.billNumber}</p>` : ''}
-            <p>Date: ${formatDate(estimate.estimateDate)}</p>
-            <p>Status: <span class="status-badge ${estimate.status}">${estimate.status.toUpperCase()}</span></p>
-          </div>
-
-          <div class="info">
-            <div>
-              <div class="info-item"><strong>Customer:</strong> ${estimate.customerName || 'Walk-in Customer'}</div>
-              ${estimate.customerPhone ? `<div class="info-item"><strong>Phone:</strong> ${estimate.customerPhone}</div>` : ''}
-              ${estimate.customerEmail ? `<div class="info-item"><strong>Email:</strong> ${estimate.customerEmail}</div>` : ''}
-            </div>
-            <div>
-              <div class="info-item"><strong>Rate Type:</strong> ${(estimate.rateType || 'retail').toUpperCase()}</div>
-              ${estimate.validUntil ? `<div class="info-item"><strong>Valid Until:</strong> ${formatDate(estimate.validUntil)}</div>` : ''}
-            </div>
-          </div>
-
-          <table>
-            <thead>
-              <tr>
-                <th style="text-align: center;">#</th>
-                <th style="text-align: left;">Product</th>
-                <th style="text-align: center;">Qty</th>
-                <th style="text-align: right;">Price</th>
-                <th style="text-align: right;">Total</th>
-              </tr>
-            </thead>
-            <tbody>
-              ${itemsHtml}
-            </tbody>
-          </table>
-
-          <div class="totals">
-            <p>Subtotal: ₹${Number(estimate.subtotal || 0).toFixed(2)}</p>
-            ${estimate.discount > 0 ? `<p>Discount (${estimate.discount}%): -₹${Number(estimate.discountAmount || 0).toFixed(2)}</p>` : ''}
-            <p class="grand-total">Total: ₹${Number(estimate.total || 0).toFixed(2)}</p>
-          </div>
-
-          ${estimate.notes ? `<div style="margin-top: 20px; padding: 15px; background: #f9fafb; border-radius: 8px;"><strong>Notes:</strong> ${estimate.notes}</div>` : ''}
-
-          <div class="footer">
-            <p>This is a computer-generated estimate. Please verify all details.</p>
-            <p>Generated on: ${new Date().toLocaleString('en-IN')}</p>
-          </div>
-
-          <div class="no-print" style="text-align: center; margin-top: 20px;">
-            <button onclick="window.print()" style="padding: 10px 20px; background: #4f46e5; color: white; border: none; border-radius: 8px; cursor: pointer; font-size: 14px;">
-              🖨️ Print Estimate
-            </button>
-            <button onclick="window.close()" style="padding: 10px 20px; background: #6b7280; color: white; border: none; border-radius: 8px; cursor: pointer; font-size: 14px; margin-left: 10px;">
-              ✕ Close
-            </button>
-          </div>
-        </body>
-      </html>
-    `);
-    printWindow.document.close();
+    // Fallback to direct properties
+    return estimate.customerName || estimate.customer || 'Walk-in Customer';
   };
 
+  const getCustomerPhone = (estimate) => {
+    if (estimate.customer && typeof estimate.customer === 'object') {
+      return estimate.customer.phone || '';
+    }
+    return estimate.customerPhone || '';
+  };
+
+  const getCustomerEmail = (estimate) => {
+    if (estimate.customer && typeof estimate.customer === 'object') {
+      return estimate.customer.email || '';
+    }
+    return estimate.customerEmail || '';
+  };
+
+  // ─── Helper: Get company details ────────────────────────────────────────
+  const getCompanyDetails = () => {
+    try {
+      const companyData = localStorage.getItem('companyData');
+      if (companyData) {
+        const company = JSON.parse(companyData);
+        return {
+          name: company.companyPrintOutName || company.companyName || 'Your Company',
+          address: company.headerLine1 || company.address || '',
+          phone: company.phone || company.mobile || ''
+        };
+      }
+    } catch (e) {
+      console.error('Error parsing company data:', e);
+    }
+    return {
+      name: localStorage.getItem('companyName') || 'Your Company',
+      address: localStorage.getItem('companyAddress') || '',
+      phone: localStorage.getItem('companyPhone') || ''
+    };
+  };
+
+  // ─── Format date helper ──────────────────────────────────────────────────
+  const formatEstimateDate = (date) => {
+    if (!date) return 'N/A';
+    const d = new Date(date);
+    if (isNaN(d.getTime())) return 'N/A';
+    return d.toLocaleDateString('en-GB', {
+      day: '2-digit',
+      month: 'short',
+      year: 'numeric'
+    });
+  };
+
+  const formatCurrencyINR = (amount) => {
+    return `₹${Number(amount || 0).toFixed(2)}`;
+  };
+
+  // ─── Extract data ────────────────────────────────────────────────────────
+  const customerName = getCustomerName(estimate);
+  const customerPhone = getCustomerPhone(estimate);
+  const customerEmail = getCustomerEmail(estimate);
+  const company = getCompanyDetails();
+
+  // Get status color
+  const getStatusColor = (status) => {
+    const colors = {
+      draft: '#6b7280',
+      sent: '#3b82f6',
+      accepted: '#10b981',
+      rejected: '#ef4444',
+      expired: '#f59e0b',
+      converted: '#8b5cf6'
+    };
+    return colors[status] || colors.draft;
+  };
+
+  const statusColor = getStatusColor(estimate.status);
+
+  // Calculate if discount exists
+  const hasDiscount = estimate.discount > 0 && estimate.discountAmount > 0;
+  const subtotal = Number(estimate.subtotal || 0);
+  const discountAmount = Number(estimate.discountAmount || 0);
+  const total = Number(estimate.total || 0);
+
+  // Build items data for pagination
+  const normalizedItems = (estimate.items || []).map((item, index) => {
+    const displayName = item.productName || item.name || 'Unknown Item';
+    const itemTotal = item.price * item.quantity;
+    return {
+      sno: index + 1,
+      qty: item.quantity,
+      name: displayName,
+      price: formatCurrencyINR(item.price),
+      total: formatCurrencyINR(itemTotal)
+    };
+  });
+
+  const itemsJson = JSON.stringify(
+    normalizedItems.map(r => ({
+      sno: r.sno,
+      qty: r.qty,
+      name: r.name.replace(/"/g, '&quot;'),
+      price: r.price,
+      total: r.total
+    }))
+  ).replace(/</g, "\\u003c");
+
+  // ─── Build header HTML with correct customer data ──────────────────────
+  const headerHtml = `
+    <table class="header-table">
+      <tr>
+        <td>
+          <div class="company-name">${company.name}</div>
+          <div class="company-address">${company.address}</div>
+          ${company.phone ? `<div class="company-address">📞 ${company.phone}</div>` : ''}
+        </td>
+      </tr>
+    </table>
+    <div class="estimate-title">ESTIMATE</div>
+    <table class="meta-table">
+      <tr>
+        <td>
+          <div class="customer-label">Bill To</div>
+          <div class="customer-name">${customerName}</div>
+          ${customerPhone ? `<div class="customer-detail">📞 ${customerPhone}</div>` : ''}
+          ${customerEmail ? `<div class="customer-detail">✉️ ${customerEmail}</div>` : ''}
+        </td>
+        <td class="estimate-meta">
+          <div class="estimate-meta-row">
+            <span class="estimate-meta-label">Estimate #</span>
+            <span class="estimate-meta-value">${estimate.estimateNumber}</span>
+          </div>
+          <div class="estimate-meta-row">
+            <span class="estimate-meta-label">Date</span>
+            <span class="estimate-meta-value">${formatEstimateDate(estimate.estimateDate)}</span>
+          </div>
+          ${estimate.validUntil ? `
+          <div class="estimate-meta-row">
+            <span class="estimate-meta-label">Valid Until</span>
+            <span class="estimate-meta-value">${formatEstimateDate(estimate.validUntil)}</span>
+          </div>` : ''}
+          <div class="estimate-meta-row">
+            <span class="estimate-meta-label">Status</span>
+            <span class="estimate-meta-value">
+              <span class="status-badge">${estimate.status.toUpperCase()}</span>
+            </span>
+          </div>
+        </td>
+      </tr>
+    </table>
+  `;
+
+  const contNoteHtml = `<div class="cont-note">(continued)</div>`;
+
+  // Table header
+  const theadHtml = `
+    <tr>
+      <th class="col-sno">S.No</th>
+      <th class="col-desc">Description</th>
+      <th class="col-qty">QTY</th>
+      <th class="col-price">Unit Price</th>
+      <th class="col-amount">Amount</th>
+    </tr>
+  `;
+
+  // Totals footer
+  const totalsFooterHtml = `
+    <div class="totals-block">
+      <div class="totals-row"><span>Subtotal</span><span>${formatCurrencyINR(subtotal)}</span></div>
+      ${hasDiscount ? `<div class="totals-row discount-row"><span>Discount (${estimate.discount}%)</span><span>-${formatCurrencyINR(discountAmount)}</span></div>` : ''}
+      <div class="totals-row grand"><span>TOTAL</span><span>${formatCurrencyINR(total)}</span></div>
+      <div class="totals-row"><span>Rate Type</span><span>${(estimate.rateType || 'retail').toUpperCase()}</span></div>
+    </div>
+    <div class="footer-block">
+      <div class="terms-label">Terms and Conditions</div>
+      <div class="terms-text">
+        ${estimate.notes || 'This is a computer-generated estimate. Please verify all details.'}
+      </div>
+    </div>
+    ${estimate.convertedToBillId ? `
+    <div style="margin-top: 8px; padding: 8px; background: ${ACCENT_LIGHT}; border-radius: 4px; text-align: center; font-size: 11px; color: ${ACCENT};">
+      ✅ Converted to Bill #${estimate.billNumber || estimate.convertedToBillId.slice(-6)}
+    </div>` : ''}
+  `;
+
+  const headerHtmlJs = JSON.stringify(headerHtml).replace(/</g, "\\u003c");
+  const contNoteHtmlJs = JSON.stringify(contNoteHtml).replace(/</g, "\\u003c");
+  const theadHtmlJs = JSON.stringify(theadHtml).replace(/</g, "\\u003c");
+  const totalsFooterHtmlJs = JSON.stringify(totalsFooterHtml).replace(/</g, "\\u003c");
+
+  // ─── Build full HTML with pagination ────────────────────────────────────
+  const html = `
+    <!DOCTYPE html>
+    <html>
+    <head>
+      <title>Estimate ${estimate.estimateNumber}</title>
+      <meta charset="UTF-8">
+      <style>
+        /* ... (same styles as before, keep unchanged) ... */
+        * {
+          margin: 0;
+          padding: 0;
+          box-sizing: border-box;
+        }
+
+        @page {
+          size: A5 landscape;
+          margin: 0;
+        }
+
+        body {
+          font-family: 'Segoe UI', Arial, sans-serif;
+          background: #ddd;
+          padding: 20px;
+        }
+
+        .print-container {
+          display: block;
+        }
+
+        .a5-page {
+          width: 210mm;
+          min-height: 148mm;
+          background: white;
+          box-shadow: 0 0 12px rgba(0,0,0,0.2);
+          padding: 8mm 10mm;
+          margin: 0 auto 20px auto;
+          position: relative;
+        }
+
+        .measure-box {
+          position: absolute;
+          left: -99999px;
+          top: 0;
+          visibility: hidden;
+          width: 190mm;
+        }
+
+        .header-table {
+          width: 100%;
+          border-collapse: collapse;
+        }
+
+        .header-table td {
+          padding: 0;
+          vertical-align: top;
+        }
+
+        .company-name {
+          font-size: 15px;
+          font-weight: 700;
+          color: ${TEXT_DARK};
+          margin-bottom: 3px;
+        }
+
+        .company-address {
+          font-size: 10px;
+          color: ${TEXT_MUTED};
+          line-height: 1.4;
+        }
+
+        .estimate-title {
+          text-align: center;
+          font-size: 20px;
+          font-weight: 800;
+          letter-spacing: 3px;
+          color: ${ACCENT};
+          padding: 4px 0 8px;
+        }
+
+        .meta-table {
+          width: 100%;
+          border-collapse: collapse;
+          margin-bottom: 8px;
+          padding-bottom: 8px;
+          border-bottom: 1px solid #e5e7eb;
+        }
+
+        .meta-table td {
+          padding: 0;
+          vertical-align: top;
+        }
+
+        .customer-label {
+          font-size: 10px;
+          font-weight: 700;
+          color: ${ACCENT};
+          text-transform: uppercase;
+          letter-spacing: 0.5px;
+          margin-bottom: 2px;
+        }
+
+        .customer-name {
+          font-size: 13px;
+          font-weight: 700;
+          color: ${TEXT_DARK};
+          margin-bottom: 2px;
+        }
+
+        .customer-detail {
+          font-size: 10px;
+          color: ${TEXT_MUTED};
+          line-height: 1.4;
+        }
+
+        .estimate-meta {
+          text-align: right;
+        }
+
+        .estimate-meta-row {
+          font-size: 10.5px;
+          margin-bottom: 3px;
+        }
+
+        .estimate-meta-label {
+          font-weight: 700;
+          color: ${ACCENT};
+        }
+
+        .estimate-meta-value {
+          color: ${TEXT_DARK};
+          display: inline-block;
+          min-width: 75px;
+          text-align: right;
+        }
+
+        .status-badge {
+          display: inline-block;
+          padding: 2px 10px;
+          border-radius: 9999px;
+          font-size: 9px;
+          font-weight: 700;
+          color: white;
+          background: ${statusColor};
+          letter-spacing: 0.5px;
+        }
+
+        .cont-note {
+          font-size: 9px;
+          font-style: italic;
+          color: ${TEXT_MUTED};
+          text-align: right;
+          margin-bottom: 4px;
+        }
+
+        table.items-table {
+          width: 100%;
+          border-collapse: collapse;
+          font-size: 10.5px;
+          margin-bottom: 6px;
+        }
+
+        table.items-table thead th {
+          background: ${ACCENT};
+          color: white;
+          font-weight: 700;
+          text-align: left;
+          padding: 6px 8px;
+          border: none;
+        }
+
+        table.items-table thead th.col-sno {
+          width: 6%;
+          text-align: center;
+        }
+        table.items-table thead th.col-desc {
+          width: 42%;
+          text-align: left;
+        }
+        table.items-table thead th.col-qty {
+          width: 8%;
+          text-align: center;
+        }
+        table.items-table thead th.col-price {
+          width: 20%;
+          text-align: right;
+        }
+        table.items-table thead th.col-amount {
+          width: 24%;
+          text-align: right;
+        }
+
+        table.items-table tbody td {
+          padding: 5px 8px;
+          border-bottom: 1px solid #e5e7eb;
+          color: ${TEXT_DARK};
+        }
+
+        table.items-table tbody td.col-sno {
+          text-align: center;
+        }
+        table.items-table tbody td.col-desc {
+          text-align: left;
+          word-break: break-word;
+        }
+        table.items-table tbody td.col-qty {
+          text-align: center;
+        }
+        table.items-table tbody td.col-price,
+        table.items-table tbody td.col-amount {
+          text-align: right;
+        }
+
+        .totals-block {
+          margin-left: auto;
+          width: 45%;
+          font-size: 10.5px;
+          margin-top: 4px;
+        }
+
+        .totals-row {
+          display: flex;
+          justify-content: space-between;
+          padding: 4px 8px;
+          color: ${TEXT_DARK};
+        }
+
+        .totals-row.discount-row {
+          color: #ef4444;
+        }
+
+        .totals-row.grand {
+          background: ${ACCENT_LIGHT};
+          font-weight: 800;
+          font-size: 12px;
+          color: ${ACCENT};
+          border-top: 1px solid ${ACCENT};
+          margin-top: 2px;
+          margin-bottom: 2px;
+        }
+
+        .footer-block {
+          margin-top: 10px;
+          padding-top: 8px;
+          border-top: 1px solid #e5e7eb;
+        }
+
+        .terms-label {
+          font-size: 10px;
+          font-weight: 700;
+          color: ${ACCENT};
+          text-transform: uppercase;
+          margin-bottom: 3px;
+        }
+
+        .terms-text {
+          font-size: 9.5px;
+          color: ${TEXT_MUTED};
+          line-height: 1.4;
+        }
+
+        .page-number {
+          position: absolute;
+          bottom: 5mm;
+          right: 10mm;
+          font-size: 9px;
+          color: ${TEXT_MUTED};
+          font-weight: 400;
+        }
+
+        .btn-row {
+          display: flex;
+          gap: 10px;
+          justify-content: center;
+          margin-top: 20px;
+        }
+
+        button {
+          padding: 12px 24px;
+          background: #6d28d9;
+          color: white;
+          border: none;
+          border-radius: 5px;
+          cursor: pointer;
+          font-size: 14px;
+          font-weight: bold;
+        }
+
+        button:hover { background: #5b21b6; }
+        .close-btn { background: #666; }
+        .close-btn:hover { background: #555; }
+
+        #status-msg {
+          font-family: 'Segoe UI', Arial, sans-serif;
+          font-size: 13px;
+          color: #666;
+          text-align: center;
+          padding: 40px;
+        }
+
+        @media print {
+          body {
+            margin: 0;
+            padding: 0;
+            background: white;
+          }
+          .no-print {
+            display: none !important;
+          }
+          .print-container {
+            display: block;
+          }
+          .a5-page {
+            box-shadow: none !important;
+            margin: 0 !important;
+            page-break-after: always;
+          }
+          .a5-page.last-page {
+            page-break-after: auto;
+          }
+          table.items-table tr {
+            page-break-inside: avoid;
+            break-inside: avoid;
+          }
+          .totals-block,
+          .footer-block {
+            page-break-inside: avoid;
+            break-inside: avoid;
+          }
+        }
+      </style>
+    </head>
+    <body>
+      <div class="print-container">
+        <div id="status-msg" class="no-print">Preparing estimate…</div>
+        <div id="pages-container"></div>
+        <div class="btn-row no-print" id="btn-row" style="display:none;">
+          <button id="manual-print-btn">🖨️ Print (A5 Landscape)</button>
+          <button onclick="window.close()" class="close-btn">Close</button>
+        </div>
+      </div>
+      <script>
+        (async function () {
+          const ITEMS = ${itemsJson};
+          const HEADER_HTML = ${headerHtmlJs};
+          const CONT_NOTE_HTML = ${contNoteHtmlJs};
+          const THEAD_HTML = ${theadHtmlJs};
+          const TOTALS_FOOTER_HTML = ${totalsFooterHtmlJs};
+
+          const MM_TO_PX = 96 / 25.4;
+          const PAGE_HEIGHT_MM = 148;
+          const PAD_V_MM = 8;
+          const SAFETY_MM = 14;
+          const USABLE_HEIGHT_PX = (PAGE_HEIGHT_MM - PAD_V_MM * 2 - SAFETY_MM) * MM_TO_PX;
+
+          function rowHtml(item) {
+            return '<tr><td class="col-sno">' + item.sno + '</td><td class="col-desc">' + item.name +
+                   '</td><td class="col-qty">' + item.qty + '</td><td class="col-price">' + item.price +
+                   '</td><td class="col-amount">' + item.total + '</td></tr>';
+          }
+
+          function measure(html) {
+            const box = document.createElement('div');
+            box.className = 'measure-box';
+            box.innerHTML = html;
+            document.body.appendChild(box);
+            const h = box.offsetHeight;
+            document.body.removeChild(box);
+            return h;
+          }
+
+          if (document.fonts && document.fonts.ready) {
+            try { await document.fonts.ready; } catch (e) {}
+          }
+
+          const headerH = measure(HEADER_HTML);
+          const contNoteH = measure(CONT_NOTE_HTML);
+          const totalsFooterH = measure(TOTALS_FOOTER_HTML);
+
+          const theadH = (() => {
+            const box = document.createElement('div');
+            box.className = 'measure-box';
+            box.innerHTML = '<table class="items-table"><thead>' + THEAD_HTML + '</thead></table>';
+            document.body.appendChild(box);
+            const h = box.querySelector('thead').offsetHeight;
+            document.body.removeChild(box);
+            return Math.max(1, h);
+          })();
+
+          const rowHeights = ITEMS.map((item) => {
+            const box = document.createElement('div');
+            box.className = 'measure-box';
+            box.innerHTML = '<table class="items-table"><tbody>' + rowHtml(item) + '</tbody></table>';
+            document.body.appendChild(box);
+            const h = box.querySelector('tr').offsetHeight;
+            document.body.removeChild(box);
+            return Math.max(1, h);
+          });
+
+          const pages = [];
+          if (ITEMS.length === 0) {
+            pages.push({ items: [], isContinuation: false });
+          } else {
+            let startIdx = 0;
+            let pageIndex = 0;
+            while (startIdx < ITEMS.length) {
+              const isContinuation = pageIndex > 0;
+              const headerBudget = headerH + theadH + (isContinuation ? contNoteH : 0);
+
+              let idx = startIdx;
+              let usedAsLast = headerBudget + totalsFooterH;
+              while (idx < ITEMS.length && usedAsLast + rowHeights[idx] <= USABLE_HEIGHT_PX) {
+                usedAsLast += rowHeights[idx];
+                idx++;
+              }
+
+              if (idx >= ITEMS.length) {
+                pages.push({ items: ITEMS.slice(startIdx), isContinuation });
+                startIdx = ITEMS.length;
+              } else {
+                let idx2 = startIdx;
+                let usedAsNonLast = headerBudget;
+                while (idx2 < ITEMS.length && usedAsNonLast + rowHeights[idx2] <= USABLE_HEIGHT_PX) {
+                  usedAsNonLast += rowHeights[idx2];
+                  idx2++;
+                }
+                const takeUpTo = Math.max(idx2, startIdx + 1);
+                pages.push({ items: ITEMS.slice(startIdx, takeUpTo), isContinuation });
+                startIdx = takeUpTo;
+              }
+              pageIndex++;
+            }
+          }
+
+          const container = document.getElementById('pages-container');
+          let finalHtml = '';
+          const totalPages = pages.length;
+          
+          pages.forEach((p, idx) => {
+            const isVeryLast = idx === pages.length - 1;
+            const pageNumber = idx + 1;
+            
+            finalHtml += '<div class="a5-page' + (isVeryLast ? ' last-page' : '') + '">';
+            finalHtml += HEADER_HTML;
+            if (p.isContinuation) finalHtml += CONT_NOTE_HTML;
+            finalHtml += '<table class="items-table"><thead>' + THEAD_HTML + '</thead><tbody>' +
+                         (p.items.length > 0
+                           ? p.items.map(rowHtml).join('')
+                           : '<tr><td colspan="5" style="text-align:center;padding:14px 0;color:#6b7280;">No items found</td></tr>') +
+                         '</tbody></table>';
+            if (isVeryLast) finalHtml += TOTALS_FOOTER_HTML;
+            
+            finalHtml += '<div class="page-number">Page ' + pageNumber + ' of ' + totalPages + '</div>';
+            finalHtml += '</div>';
+          });
+          container.innerHTML = finalHtml;
+
+          document.getElementById('status-msg').style.display = 'none';
+          document.getElementById('btn-row').style.display = 'flex';
+
+          function doPrint() {
+            window.print();
+            setTimeout(() => {
+              if (window.opener) {
+                const searchInput = window.opener.document.getElementById('item-search') ||
+                                   window.opener.document.querySelector('input[placeholder*="search"]') ||
+                                   window.opener.document.querySelector('input[type="text"]');
+                if (searchInput) searchInput.focus();
+              }
+              window.close();
+            }, 1000);
+          }
+
+          document.getElementById('manual-print-btn').addEventListener('click', doPrint);
+          setTimeout(doPrint, 300);
+        })();
+      </script>
+    </body>
+    </html>
+  `;
+
+  printWindow.document.write(html);
+  printWindow.document.close();
+};
   // ─── Get Status Badge Class ──────────────────────────────────────────────
   const getStatusBadge = (status) => {
     const badges = {

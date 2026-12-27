@@ -258,12 +258,13 @@ const downloadBillAsTxt = async (enrichedBill, company, customerName, customerPh
   receiptText += buildHeaderRow() + "\n";
   receiptText += SEPARATOR + "\n";
 
-  // Items
+  // Items - KEEP TAMIL FIRST for TXT download
   let calculatedSubtotal = 0;
   if (enrichedBill.items && enrichedBill.items.length > 0) {
     for (const item of enrichedBill.items) {
       let displayName = "";
 
+      // Use Tamil name if available, otherwise use English name
       if (item.tamilName && item.tamilName.trim()) {
         displayName = item.tamilName.trim();
       } else if (item.name && item.name.trim()) {
@@ -620,10 +621,11 @@ const printViaA5Landscape = ({
   const TEXT_DARK = "#1f2937";
   const TEXT_MUTED = "#6b7280";
 
-  // ---- Build normalized item list (name resolution + totals) ----
+  // ---- Build normalized item list (name resolution + totals) - KEEP TAMIL FIRST for A5 ----
   let calculatedSubtotal = 0;
   const normalizedItems = (enrichedBill.items || []).map((item, index) => {
     let displayName = "";
+    // Use Tamil name if available, otherwise use English name
     if (item.tamilName && item.tamilName.trim()) {
       displayName = item.tamilName.trim();
     } else if (item.name && item.name.trim()) {
@@ -1241,6 +1243,7 @@ const printViaA5Landscape = ({
 
   if (typeof onClose === "function") onClose();
 };
+
 // Modified to accept billId instead of bill object
 export const handlePrintBill = async (billId, onClose) => {
   console.log("Fetching bill details for ID:", billId);
@@ -1370,6 +1373,7 @@ export const handlePrintBill = async (billId, onClose) => {
     return " ".repeat(pad) + s;
   };
 
+  // MODIFIED: This function is used by QZ Tray and Mobile printing - ALWAYS USE ENGLISH NAMES
   const buildReceiptString = () => {
     let receipt = "";
 
@@ -1392,16 +1396,14 @@ export const handlePrintBill = async (billId, onClose) => {
     receipt += buildHeaderRow() + "\n";
     receipt += SEPARATOR + "\n";
 
-    // Items
+    // Items - ALWAYS USE ENGLISH NAME for QZ Tray and Mobile
     let calculatedSubtotal = 0;
     if (enrichedBill.items && enrichedBill.items.length > 0) {
       for (const item of enrichedBill.items) {
         let displayName = "";
 
-        // Use Tamil name if available, otherwise use English name
-        if (item.tamilName && item.tamilName.trim()) {
-          displayName = item.tamilName.trim();
-        } else if (item.name && item.name.trim()) {
+        // ALWAYS use English name for thermal printer receipts
+        if (item.name && item.name.trim()) {
           displayName = item.name.trim();
         } else {
           displayName = "Unknown Item";
@@ -1566,6 +1568,7 @@ export const handlePrintBill = async (billId, onClose) => {
     }
   };
 
+  // KEEP TAMIL FIRST for Web Print preview
   const buildPreviewHtml = () => {
     let calculatedSubtotal = 0;
     enrichedBill.items?.forEach((i) => {
@@ -1580,6 +1583,7 @@ export const handlePrintBill = async (billId, onClose) => {
       for (const item of enrichedBill.items) {
         let displayName = "";
 
+        // Use Tamil name if available, otherwise use English name
         if (item.tamilName && item.tamilName.trim()) {
           displayName = item.tamilName.trim();
         } else if (item.name && item.name.trim()) {
@@ -1835,385 +1839,381 @@ export const handlePrintBill = async (billId, onClose) => {
     `;
   };
 
-const showPreviewModal = () => {
-  const existing = document.getElementById("bill-preview-modal");
-  if (existing) existing.remove();
+  const showPreviewModal = () => {
+    const existing = document.getElementById("bill-preview-modal");
+    if (existing) existing.remove();
 
-  // Detect mobile devices
-  const isMobile = /Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini|Mobile/i.test(navigator.userAgent);
-  const hasQZTray = typeof window.qz !== "undefined";
+    // Detect mobile devices
+    const isMobile = /Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini|Mobile/i.test(navigator.userAgent);
+    const hasQZTray = typeof window.qz !== "undefined";
 
-  const previewHtml = buildPreviewHtml();
+    const previewHtml = buildPreviewHtml();
 
-  const btnBase = "flex:1;padding:14px;border-radius:8px;border:none;font-size:14px;font-weight:bold;cursor:pointer;min-height:52px;min-width:0;transition:all 0.2s;box-shadow:0 2px 4px rgba(0,0,0,0.1);";
+    const btnBase = "flex:1;padding:14px;border-radius:8px;border:none;font-size:14px;font-weight:bold;cursor:pointer;min-height:52px;min-width:0;transition:all 0.2s;box-shadow:0 2px 4px rgba(0,0,0,0.1);";
 
-  let printButtons = `
-    <button id="bpm-cancel" style="flex:1;padding:14px;border-radius:8px;border:1px solid #ddd;background:#f5f5f5;font-size:14px;color:#666;cursor:pointer;font-weight:600;min-height:52px;min-width:0;">Cancel</button>`;
+    let printButtons = `
+      <button id="bpm-cancel" style="flex:1;padding:14px;border-radius:8px;border:1px solid #ddd;background:#f5f5f5;font-size:14px;color:#666;cursor:pointer;font-weight:600;min-height:52px;min-width:0;">Cancel</button>`;
 
-  // For Mobile users: Show ONLY RawBT button
-  if (isMobile) {
-    printButtons += `<button id="bpm-rawbt" style="${btnBase}background:#2c3e50;color:white;border:2px solid #1a2632;box-shadow:0 0 0 3px rgba(44,62,80,0.3);">🖨️ Print Bill</button>`;
-    console.log("Mobile mode - Showing only RawBT button");
-  }
-  // For Desktop users: Show Download TXT, (optionally) Web Print, A5 Landscape, and QZ Tray
-  else {
-    // Add Download TXT option for desktop
-    printButtons += `<button id="bpm-download" style="${btnBase}background:#FF9800;color:white;border:2px solid #F57C00;box-shadow:0 0 0 3px rgba(255,152,0,0.3);">📄 1. Download TXT</button>`;
-
-    // Add Web Print option for desktop — controlled by SHOW_WEB_PRINT
-    if (SHOW_WEB_PRINT) {
-      printButtons += `<button id="bpm-web" style="${btnBase}background:#2196F3;color:white;border:2px solid #0b7dda;">🌐 2. Web Print</button>`;
+    // For Mobile users: Show ONLY RawBT button
+    if (isMobile) {
+      printButtons += `<button id="bpm-rawbt" style="${btnBase}background:#2c3e50;color:white;border:2px solid #1a2632;box-shadow:0 0 0 3px rgba(44,62,80,0.3);">🖨️ Print Bill</button>`;
+      console.log("Mobile mode - Showing only RawBT button");
     }
+    // For Desktop users: Show Download TXT, (optionally) Web Print, A5 Landscape, and QZ Tray
+    else {
+      // Add Download TXT option for desktop
+      printButtons += `<button id="bpm-download" style="${btnBase}background:#FF9800;color:white;border:2px solid #F57C00;box-shadow:0 0 0 3px rgba(255,152,0,0.3);">📄 1. Download TXT</button>`;
 
-    // Add A5 Landscape option for desktop
-    printButtons += `<button id="bpm-a5" style="${btnBase}background:#6d28d9;color:white;border:2px solid #5b21b6;">📃 ${SHOW_WEB_PRINT ? '3' : '2'}. A5 Landscape</button>`;
-
-    // Add QZ Tray button for desktop (only if available)
-    if (hasQZTray) {
-      printButtons += `<button id="bpm-qz" style="${btnBase}background:#0f766e;color:white;border:2px solid #0a5c55;">🖨️ ${SHOW_WEB_PRINT ? '4' : '3'}. QZ Tray</button>`;
-      console.log("Desktop mode - Showing Download TXT" + (SHOW_WEB_PRINT ? ", Web Print" : "") + ", A5 Landscape, and QZ Tray");
-    } else {
-      console.log("Desktop mode - Showing Download TXT" + (SHOW_WEB_PRINT ? ", Web Print" : "") + ", and A5 Landscape only (QZ Tray not available)");
-    }
-  }
-
-  const modal = document.createElement("div");
-  modal.id = "bill-preview-modal";
-  modal.style.cssText = "position:fixed;inset:0;z-index:99999;background:rgba(0,0,0,0.65);display:flex;align-items:center;justify-content:center;padding:16px;";
-
-  modal.innerHTML = `
-    <div style="background:#fff;border-radius:16px;width:100%;max-width:400px;max-height:90vh;display:flex;flex-direction:column;box-shadow:0 20px 40px rgba(0,0,0,0.25);overflow:hidden;">
-      <div style="display:flex;align-items:center;justify-content:space-between;padding:14px 20px;border-bottom:1px solid #e5e5e5;flex-shrink:0;background:#fff;">
-        <span style="font-size:15px;font-weight:600;color:#111;">Print Bill</span>
-        <button id="bpm-close" style="background:none;border:none;cursor:pointer;font-size:26px;color:#999;line-height:1;width:40px;height:40px;padding:0;">&times;</button>
-      </div>
-      <div style="overflow-y:auto;padding:16px;background:#e8e8e8;flex:1;display:flex;justify-content:center;-webkit-overflow-scrolling:touch;">
-        <div style="background:white;border-radius:8px;padding:14px 18px;box-shadow:0 1px 4px rgba(0,0,0,0.12);display:inline-block;">
-          ${previewHtml}
-        </div>
-      </div>
-      <div style="display:flex;gap:10px;padding:14px 16px;border-top:1px solid #e5e5e5;flex-shrink:0;background:#fff;padding-bottom:calc(14px + env(safe-area-inset-bottom, 0px));flex-wrap:wrap;">
-        ${printButtons}
-      </div>
-    </div>`;
-
-  const style = document.createElement("style");
-  style.textContent = `
-    #bpm-rawbt:hover { background:#1a2632 !important; transform:translateY(-2px); }
-    #bpm-qz:hover { background:#0a5c55 !important; transform:translateY(-2px); }
-    #bpm-web:hover { background:#0b7dda !important; transform:translateY(-2px); }
-    #bpm-download:hover { background:#F57C00 !important; transform:translateY(-2px); }
-    #bpm-a5:hover { background:#5b21b6 !important; transform:translateY(-2px); }
-    #bpm-cancel:hover { background:#e8e8e8 !important; }
-
-    /* Focus styles for better visibility */
-    #bpm-rawbt:focus {
-      outline: none;
-      box-shadow: 0 0 0 3px rgba(44,62,80,0.5);
-      transform: scale(1.02);
-    }
-
-    #bpm-download:focus {
-      outline: none;
-      box-shadow: 0 0 0 3px rgba(255,152,0,0.5);
-      transform: scale(1.02);
-    }
-
-    #bpm-web:focus {
-      outline: none;
-      box-shadow: 0 0 0 3px rgba(33,150,243,0.5);
-      transform: scale(1.02);
-    }
-
-    #bpm-a5:focus {
-      outline: none;
-      box-shadow: 0 0 0 3px rgba(109,40,217,0.5);
-      transform: scale(1.02);
-    }
-
-    #bpm-qz:focus {
-      outline: none;
-      box-shadow: 0 0 0 3px rgba(15,118,110,0.5);
-      transform: scale(1.02);
-    }
-
-    @keyframes pulse {
-      0% { transform: scale(1); }
-      50% { transform: scale(1.05); }
-      100% { transform: scale(1); }
-    }
-
-    /* Add pulse animation only for mobile RawBT button */
-    #bpm-rawbt {
-      animation: pulse 1s ease-in-out 2;
-    }
-
-    /* Add pulse animation for desktop download button */
-    #bpm-download {
-      animation: pulse 1s ease-in-out 2;
-    }
-
-    /* Mobile-specific button adjustments */
-    @media (max-width: 480px) {
-      button {
-        font-size: 16px !important;
-        padding: 14px !important;
-      }
-    }
-  `;
-  modal.appendChild(style);
-  document.body.appendChild(modal);
-
-  const closeModal = () => {
-    document.getElementById("bill-preview-modal")?.remove();
-    document.removeEventListener("keydown", handleKeyDown);
-  };
-
-  // IMPROVED: Keyboard handler with number shortcuts, adjusted for whether Web Print is shown
-  const handleKeyDown = (e) => {
-    if (e.key === "Escape") {
-      e.preventDefault();
-      closeModal();
-    }
-
-    // Number shortcuts for quick printing (Desktop only)
-    if (!isMobile) {
-      if (e.key === "1") {
-        e.preventDefault();
-        console.log("Shortcut 1: Download TXT");
-        const downloadBtn = document.getElementById("bpm-download");
-        if (downloadBtn) {
-          downloadBtn.click();
-        }
-        return;
+      // Add Web Print option for desktop — controlled by SHOW_WEB_PRINT
+      if (SHOW_WEB_PRINT) {
+        printButtons += `<button id="bpm-web" style="${btnBase}background:#2196F3;color:white;border:2px solid #0b7dda;">🌐 2. Web Print</button>`;
       }
 
-      if (SHOW_WEB_PRINT && e.key === "2") {
-        e.preventDefault();
-        console.log("Shortcut 2: Web Print");
-        const webBtn = document.getElementById("bpm-web");
-        if (webBtn) {
-          webBtn.click();
-        }
-        return;
-      }
+      // Add A5 Landscape option for desktop
+      printButtons += `<button id="bpm-a5" style="${btnBase}background:#6d28d9;color:white;border:2px solid #5b21b6;">📃 ${SHOW_WEB_PRINT ? '3' : '2'}. A5 Landscape</button>`;
 
-      if (e.key === (SHOW_WEB_PRINT ? "3" : "2")) {
-        e.preventDefault();
-        console.log("Shortcut: A5 Landscape");
-        const a5Btn = document.getElementById("bpm-a5");
-        if (a5Btn) {
-          a5Btn.click();
-        }
-        return;
-      }
-
-      if (e.key === (SHOW_WEB_PRINT ? "4" : "3")) {
-        e.preventDefault();
-        console.log("Shortcut: QZ Tray");
-        const qzBtn = document.getElementById("bpm-qz");
-        if (qzBtn) {
-          qzBtn.click();
-        }
-        return;
-      }
-    }
-
-    // Enter key triggers the focused button
-    if (e.key === "Enter") {
-      e.preventDefault();
-      const focusedElement = document.activeElement;
-
-      if (isMobile) {
-        const rawbtBtn = document.getElementById("bpm-rawbt");
-        if (rawbtBtn && document.activeElement === rawbtBtn) {
-          rawbtBtn.click();
-        } else if (rawbtBtn) {
-          rawbtBtn.click();
-        }
+      // Add QZ Tray button for desktop (only if available)
+      if (hasQZTray) {
+        printButtons += `<button id="bpm-qz" style="${btnBase}background:#0f766e;color:white;border:2px solid #0a5c55;">🖨️ ${SHOW_WEB_PRINT ? '4' : '3'}. QZ Tray</button>`;
+        console.log("Desktop mode - Showing Download TXT" + (SHOW_WEB_PRINT ? ", Web Print" : "") + ", A5 Landscape, and QZ Tray");
       } else {
-        // Check which button is focused
-        if (focusedElement && focusedElement.id === "bpm-download") {
-          document.getElementById("bpm-download")?.click();
-        } else if (SHOW_WEB_PRINT && focusedElement && focusedElement.id === "bpm-web") {
-          document.getElementById("bpm-web")?.click();
-        } else if (focusedElement && focusedElement.id === "bpm-a5") {
-          document.getElementById("bpm-a5")?.click();
-        } else if (focusedElement && focusedElement.id === "bpm-qz") {
-          document.getElementById("bpm-qz")?.click();
-        } else if (focusedElement && focusedElement.id === "bpm-cancel") {
-          closeModal();
-        } else {
-          // Default: trigger the first available print button
+        console.log("Desktop mode - Showing Download TXT" + (SHOW_WEB_PRINT ? ", Web Print" : "") + ", and A5 Landscape only (QZ Tray not available)");
+      }
+    }
+
+    const modal = document.createElement("div");
+    modal.id = "bill-preview-modal";
+    modal.style.cssText = "position:fixed;inset:0;z-index:99999;background:rgba(0,0,0,0.65);display:flex;align-items:center;justify-content:center;padding:16px;";
+
+    modal.innerHTML = `
+      <div style="background:#fff;border-radius:16px;width:100%;max-width:400px;max-height:90vh;display:flex;flex-direction:column;box-shadow:0 20px 40px rgba(0,0,0,0.25);overflow:hidden;">
+        <div style="display:flex;align-items:center;justify-content:space-between;padding:14px 20px;border-bottom:1px solid #e5e5e5;flex-shrink:0;background:#fff;">
+          <span style="font-size:15px;font-weight:600;color:#111;">Print Bill</span>
+          <button id="bpm-close" style="background:none;border:none;cursor:pointer;font-size:26px;color:#999;line-height:1;width:40px;height:40px;padding:0;">&times;</button>
+        </div>
+        <div style="overflow-y:auto;padding:16px;background:#e8e8e8;flex:1;display:flex;justify-content:center;-webkit-overflow-scrolling:touch;">
+          <div style="background:white;border-radius:8px;padding:14px 18px;box-shadow:0 1px 4px rgba(0,0,0,0.12);display:inline-block;">
+            ${previewHtml}
+          </div>
+        </div>
+        <div style="display:flex;gap:10px;padding:14px 16px;border-top:1px solid #e5e5e5;flex-shrink:0;background:#fff;padding-bottom:calc(14px + env(safe-area-inset-bottom, 0px));flex-wrap:wrap;">
+          ${printButtons}
+        </div>
+      </div>`;
+
+    const style = document.createElement("style");
+    style.textContent = `
+      #bpm-rawbt:hover { background:#1a2632 !important; transform:translateY(-2px); }
+      #bpm-qz:hover { background:#0a5c55 !important; transform:translateY(-2px); }
+      #bpm-web:hover { background:#0b7dda !important; transform:translateY(-2px); }
+      #bpm-download:hover { background:#F57C00 !important; transform:translateY(-2px); }
+      #bpm-a5:hover { background:#5b21b6 !important; transform:translateY(-2px); }
+      #bpm-cancel:hover { background:#e8e8e8 !important; }
+
+      /* Focus styles for better visibility */
+      #bpm-rawbt:focus {
+        outline: none;
+        box-shadow: 0 0 0 3px rgba(44,62,80,0.5);
+        transform: scale(1.02);
+      }
+
+      #bpm-download:focus {
+        outline: none;
+        box-shadow: 0 0 0 3px rgba(255,152,0,0.5);
+        transform: scale(1.02);
+      }
+
+      #bpm-web:focus {
+        outline: none;
+        box-shadow: 0 0 0 3px rgba(33,150,243,0.5);
+        transform: scale(1.02);
+      }
+
+      #bpm-a5:focus {
+        outline: none;
+        box-shadow: 0 0 0 3px rgba(109,40,217,0.5);
+        transform: scale(1.02);
+      }
+
+      #bpm-qz:focus {
+        outline: none;
+        box-shadow: 0 0 0 3px rgba(15,118,110,0.5);
+        transform: scale(1.02);
+      }
+
+      @keyframes pulse {
+        0% { transform: scale(1); }
+        50% { transform: scale(1.05); }
+        100% { transform: scale(1); }
+      }
+
+      /* Add pulse animation only for mobile RawBT button */
+      #bpm-rawbt {
+        animation: pulse 1s ease-in-out 2;
+      }
+
+      /* Add pulse animation for desktop download button */
+      #bpm-download {
+        animation: pulse 1s ease-in-out 2;
+      }
+
+      /* Mobile-specific button adjustments */
+      @media (max-width: 480px) {
+        button {
+          font-size: 16px !important;
+          padding: 14px !important;
+        }
+      }
+    `;
+    modal.appendChild(style);
+    document.body.appendChild(modal);
+
+    const closeModal = () => {
+      document.getElementById("bill-preview-modal")?.remove();
+      document.removeEventListener("keydown", handleKeyDown);
+    };
+
+    // IMPROVED: Keyboard handler with number shortcuts, adjusted for whether Web Print is shown
+    const handleKeyDown = (e) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        closeModal();
+      }
+
+      // Number shortcuts for quick printing (Desktop only)
+      if (!isMobile) {
+        if (e.key === "1") {
+          e.preventDefault();
+          console.log("Shortcut 1: Download TXT");
+          const downloadBtn = document.getElementById("bpm-download");
+          if (downloadBtn) {
+            downloadBtn.click();
+          }
+          return;
+        }
+
+        if (SHOW_WEB_PRINT && e.key === "2") {
+          e.preventDefault();
+          console.log("Shortcut 2: Web Print");
+          const webBtn = document.getElementById("bpm-web");
+          if (webBtn) {
+            webBtn.click();
+          }
+          return;
+        }
+
+        if (e.key === (SHOW_WEB_PRINT ? "3" : "2")) {
+          e.preventDefault();
+          console.log("Shortcut: A5 Landscape");
+          const a5Btn = document.getElementById("bpm-a5");
+          if (a5Btn) {
+            a5Btn.click();
+          }
+          return;
+        }
+
+        if (e.key === (SHOW_WEB_PRINT ? "4" : "3")) {
+          e.preventDefault();
+          console.log("Shortcut: QZ Tray");
           const qzBtn = document.getElementById("bpm-qz");
           if (qzBtn) {
             qzBtn.click();
+          }
+          return;
+        }
+      }
+
+      // Enter key triggers the focused button
+      if (e.key === "Enter") {
+        e.preventDefault();
+        const focusedElement = document.activeElement;
+
+        if (isMobile) {
+          const rawbtBtn = document.getElementById("bpm-rawbt");
+          if (rawbtBtn && document.activeElement === rawbtBtn) {
+            rawbtBtn.click();
+          } else if (rawbtBtn) {
+            rawbtBtn.click();
+          }
+        } else {
+          // Check which button is focused
+          if (focusedElement && focusedElement.id === "bpm-download") {
+            document.getElementById("bpm-download")?.click();
+          } else if (SHOW_WEB_PRINT && focusedElement && focusedElement.id === "bpm-web") {
+            document.getElementById("bpm-web")?.click();
+          } else if (focusedElement && focusedElement.id === "bpm-a5") {
+            document.getElementById("bpm-a5")?.click();
+          } else if (focusedElement && focusedElement.id === "bpm-qz") {
+            document.getElementById("bpm-qz")?.click();
+          } else if (focusedElement && focusedElement.id === "bpm-cancel") {
+            closeModal();
           } else {
-            const webBtn = SHOW_WEB_PRINT ? document.getElementById("bpm-web") : null;
-            if (webBtn) {
-              webBtn.click();
+            // Default: trigger the first available print button
+            const qzBtn = document.getElementById("bpm-qz");
+            if (qzBtn) {
+              qzBtn.click();
             } else {
-              const downloadBtn = document.getElementById("bpm-download");
-              if (downloadBtn) {
-                downloadBtn.click();
+              const webBtn = SHOW_WEB_PRINT ? document.getElementById("bpm-web") : null;
+              if (webBtn) {
+                webBtn.click();
+              } else {
+                const downloadBtn = document.getElementById("bpm-download");
+                if (downloadBtn) {
+                  downloadBtn.click();
+                }
               }
             }
           }
         }
       }
-    }
-  };
+    };
 
-  document.addEventListener("keydown", handleKeyDown);
+    document.addEventListener("keydown", handleKeyDown);
 
-  // Close button events
-  document.getElementById("bpm-close")?.addEventListener("click", closeModal);
-  document.getElementById("bpm-cancel")?.addEventListener("click", closeModal);
+    // Close button events
+    document.getElementById("bpm-close")?.addEventListener("click", closeModal);
+    document.getElementById("bpm-cancel")?.addEventListener("click", closeModal);
 
-  // IMPORTANT: Remove backdrop click to close modal - only close via buttons or Escape
-  // modal.addEventListener("click", (e) => { if (e.target === modal) closeModal(); });
-  // User cannot click outside to close - intentional for better UX
-
-  // Add QZ Tray event listener for desktop users
-  const qzBtn = document.getElementById("bpm-qz");
-  if (qzBtn) {
-    qzBtn.addEventListener("click", () => {
-      console.log("QZ Tray button clicked");
-      closeModal();
-      setTimeout(async () => {
-        const receiptString = await buildReceiptString();
-        printWithQZTray(receiptString);
-      }, 150);
-    });
-  }
-
-  // Add RawBT event listener for mobile users only
-  const rawbtBtn = document.getElementById("bpm-rawbt");
-  if (rawbtBtn) {
-    rawbtBtn.addEventListener("click", () => {
-      console.log("RawBT button clicked");
-      closeModal();
-      setTimeout(async () => {
-        const receiptString = await buildReceiptString();
-        sendToRawBT(receiptString);
-      }, 150);
-    });
-  }
-
-  // Add Download TXT event listener for desktop users only
-  const downloadBtn = document.getElementById("bpm-download");
-  if (downloadBtn) {
-    downloadBtn.addEventListener("click", () => {
-      console.log("Download TXT button clicked");
-      closeModal();
-      setTimeout(async () => {
-        await downloadBillAsTxt(enrichedBill, company, customerName, customerPhone, formattedDate, formattedTime, fmt, subtotal, discountAmount, total, paid, due);
-        if (typeof onClose === "function") onClose();
-      }, 150);
-    });
-  }
-
-  // Add Web Print event listener for desktop users only — gated by SHOW_WEB_PRINT
-  if (SHOW_WEB_PRINT) {
-    const webBtn = document.getElementById("bpm-web");
-    if (webBtn) {
-      webBtn.addEventListener("click", () => {
-        console.log("Web Print button clicked");
+    // Add QZ Tray event listener for desktop users
+    const qzBtn = document.getElementById("bpm-qz");
+    if (qzBtn) {
+      qzBtn.addEventListener("click", () => {
+        console.log("QZ Tray button clicked");
         closeModal();
-        setTimeout(() => printViaWebBrowser(previewHtml, onClose), 150);
+        setTimeout(async () => {
+          const receiptString = await buildReceiptString();
+          printWithQZTray(receiptString);
+        }, 150);
       });
     }
-  }
 
-  // Add A5 Landscape event listener for desktop users only
-  const a5Btn = document.getElementById("bpm-a5");
-  if (a5Btn) {
-    a5Btn.addEventListener("click", () => {
-      console.log("A5 Landscape button clicked");
-      closeModal();
-      setTimeout(() => {
-        printViaA5Landscape({
-          enrichedBill,
-          company,
-          customerName,
-          customerPhone,
-          formattedDate,
-          fmt,
-          subtotal,
-          discountAmount,
-          total,
-          paid,
-          due,
-          onClose
+    // Add RawBT event listener for mobile users only
+    const rawbtBtn = document.getElementById("bpm-rawbt");
+    if (rawbtBtn) {
+      rawbtBtn.addEventListener("click", () => {
+        console.log("RawBT button clicked");
+        closeModal();
+        setTimeout(async () => {
+          const receiptString = await buildReceiptString();
+          sendToRawBT(receiptString);
+        }, 150);
+      });
+    }
+
+    // Add Download TXT event listener for desktop users only
+    const downloadBtn = document.getElementById("bpm-download");
+    if (downloadBtn) {
+      downloadBtn.addEventListener("click", () => {
+        console.log("Download TXT button clicked");
+        closeModal();
+        setTimeout(async () => {
+          await downloadBillAsTxt(enrichedBill, company, customerName, customerPhone, formattedDate, formattedTime, fmt, subtotal, discountAmount, total, paid, due);
+          if (typeof onClose === "function") onClose();
+        }, 150);
+      });
+    }
+
+    // Add Web Print event listener for desktop users only — gated by SHOW_WEB_PRINT
+    if (SHOW_WEB_PRINT) {
+      const webBtn = document.getElementById("bpm-web");
+      if (webBtn) {
+        webBtn.addEventListener("click", () => {
+          console.log("Web Print button clicked");
+          closeModal();
+          setTimeout(() => printViaWebBrowser(previewHtml, onClose), 150);
         });
-      }, 150);
-    });
-  }
-
-  // Focus on the appropriate button after modal opens
-  setTimeout(() => {
-    if (isMobile) {
-      const rawbtBtn = document.getElementById("bpm-rawbt");
-      if (rawbtBtn) {
-        rawbtBtn.focus();
-        console.log("Mobile - Focus set on RawBT button");
       }
-    } else {
-      // On desktop, focus QZ Tray if available, else Web Print (if shown), else Download
-      const qzBtn = document.getElementById("bpm-qz");
-      if (qzBtn) {
-        qzBtn.focus();
-        console.log("Desktop - Focus set on QZ Tray button");
+    }
+
+    // Add A5 Landscape event listener for desktop users only
+    const a5Btn = document.getElementById("bpm-a5");
+    if (a5Btn) {
+      a5Btn.addEventListener("click", () => {
+        console.log("A5 Landscape button clicked");
+        closeModal();
+        setTimeout(() => {
+          printViaA5Landscape({
+            enrichedBill,
+            company,
+            customerName,
+            customerPhone,
+            formattedDate,
+            fmt,
+            subtotal,
+            discountAmount,
+            total,
+            paid,
+            due,
+            onClose
+          });
+        }, 150);
+      });
+    }
+
+    // Focus on the appropriate button after modal opens
+    setTimeout(() => {
+      if (isMobile) {
+        const rawbtBtn = document.getElementById("bpm-rawbt");
+        if (rawbtBtn) {
+          rawbtBtn.focus();
+          console.log("Mobile - Focus set on RawBT button");
+        }
       } else {
-        const webBtn = SHOW_WEB_PRINT ? document.getElementById("bpm-web") : null;
-        if (webBtn) {
-          webBtn.focus();
-          console.log("Desktop - Focus set on Web Print button");
+        // On desktop, focus QZ Tray if available, else Web Print (if shown), else Download
+        const qzBtn = document.getElementById("bpm-qz");
+        if (qzBtn) {
+          qzBtn.focus();
+          console.log("Desktop - Focus set on QZ Tray button");
         } else {
-          const downloadBtn = document.getElementById("bpm-download");
-          if (downloadBtn) {
-            downloadBtn.focus();
-            console.log("Desktop - Focus set on Download TXT button");
+          const webBtn = SHOW_WEB_PRINT ? document.getElementById("bpm-web") : null;
+          if (webBtn) {
+            webBtn.focus();
+            console.log("Desktop - Focus set on Web Print button");
+          } else {
+            const downloadBtn = document.getElementById("bpm-download");
+            if (downloadBtn) {
+              downloadBtn.focus();
+              console.log("Desktop - Focus set on Download TXT button");
+            }
           }
         }
       }
-    }
 
-    // Log which buttons are available for debugging
-    console.log("Device type:", isMobile ? "Mobile" : "Desktop");
-    console.log("Available buttons:", {
-      download: !!document.getElementById("bpm-download"),
-      web: !!document.getElementById("bpm-web"),
-      a5: !!document.getElementById("bpm-a5"),
-      rawbt: !!document.getElementById("bpm-rawbt"),
-      qz: !!document.getElementById("bpm-qz")
-    });
+      // Log which buttons are available for debugging
+      console.log("Device type:", isMobile ? "Mobile" : "Desktop");
+      console.log("Available buttons:", {
+        download: !!document.getElementById("bpm-download"),
+        web: !!document.getElementById("bpm-web"),
+        a5: !!document.getElementById("bpm-a5"),
+        rawbt: !!document.getElementById("bpm-rawbt"),
+        qz: !!document.getElementById("bpm-qz")
+      });
 
-    // Add improved keyboard shortcut hint with number shortcuts
-    const modalContainer = document.querySelector("#bill-preview-modal div:first-child");
-    if (modalContainer && !modalContainer.querySelector(".keyboard-hint")) {
-      const hint = document.createElement("div");
-      hint.className = "keyboard-hint";
-      hint.style.cssText = "text-align:center;padding:8px 16px 0;font-size:11px;color:#999;border-top:1px solid #f0f0f0;margin-top:8px;";
+      // Add improved keyboard shortcut hint with number shortcuts
+      const modalContainer = document.querySelector("#bill-preview-modal div:first-child");
+      if (modalContainer && !modalContainer.querySelector(".keyboard-hint")) {
+        const hint = document.createElement("div");
+        hint.className = "keyboard-hint";
+        hint.style.cssText = "text-align:center;padding:8px 16px 0;font-size:11px;color:#999;border-top:1px solid #f0f0f0;margin-top:8px;";
 
-      if (isMobile) {
-        hint.innerHTML = "💡 Press <kbd style=\"background:#f5f5f5;padding:2px 6px;border-radius:4px;font-family:monospace;\">Enter</kbd> to print • <kbd style=\"background:#f5f5f5;padding:2px 6px;border-radius:4px;font-family:monospace;\">Esc</kbd> to close";
-      } else {
-        const webPrintHint = SHOW_WEB_PRINT
-          ? ` • <kbd style="background:#f5f5f5;padding:2px 6px;border-radius:4px;font-family:monospace;font-weight:bold;">2</kbd> Web Print`
-          : "";
-        const a5Num = SHOW_WEB_PRINT ? "3" : "2";
-        const qzNum = SHOW_WEB_PRINT ? "4" : "3";
-        hint.innerHTML = `💡 Keyboard Shortcuts: <kbd style="background:#f5f5f5;padding:2px 6px;border-radius:4px;font-family:monospace;font-weight:bold;">1</kbd> Download TXT${webPrintHint} • <kbd style="background:#f5f5f5;padding:2px 6px;border-radius:4px;font-family:monospace;font-weight:bold;">${a5Num}</kbd> A5 Landscape • <kbd style="background:#f5f5f5;padding:2px 6px;border-radius:4px;font-family:monospace;font-weight:bold;">${qzNum}</kbd> QZ Tray • <kbd style="background:#f5f5f5;padding:2px 6px;border-radius:4px;font-family:monospace;font-weight:bold;">Tab</kbd> + <kbd style="background:#f5f5f5;padding:2px 6px;border-radius:4px;font-family:monospace;font-weight:bold;">Enter</kbd> on button • <kbd style="background:#f5f5f5;padding:2px 6px;border-radius:4px;font-family:monospace;font-weight:bold;">Esc</kbd> close`;
+        if (isMobile) {
+          hint.innerHTML = `💡 Press <kbd style="background:#f5f5f5;padding:2px 6px;border-radius:4px;font-family:monospace;">Enter</kbd> to print • <kbd style="background:#f5f5f5;padding:2px 6px;border-radius:4px;font-family:monospace;">Esc</kbd> to close`;
+        } else {
+          const webPrintHint = SHOW_WEB_PRINT
+            ? ` • <kbd style="background:#f5f5f5;padding:2px 6px;border-radius:4px;font-family:monospace;font-weight:bold;">2</kbd> Web Print`
+            : "";
+          const a5Num = SHOW_WEB_PRINT ? "3" : "2";
+          const qzNum = SHOW_WEB_PRINT ? "4" : "3";
+          hint.innerHTML = `💡 Keyboard Shortcuts: <kbd style="background:#f5f5f5;padding:2px 6px;border-radius:4px;font-family:monospace;font-weight:bold;">1</kbd> Download TXT${webPrintHint} • <kbd style="background:#f5f5f5;padding:2px 6px;border-radius:4px;font-family:monospace;font-weight:bold;">${a5Num}</kbd> A5 Landscape • <kbd style="background:#f5f5f5;padding:2px 6px;border-radius:4px;font-family:monospace;font-weight:bold;">${qzNum}</kbd> QZ Tray • <kbd style="background:#f5f5f5;padding:2px 6px;border-radius:4px;font-family:monospace;font-weight:bold;">Tab</kbd> + <kbd style="background:#f5f5f5;padding:2px 6px;border-radius:4px;font-family:monospace;font-weight:bold;">Enter</kbd> on button • <kbd style="background:#f5f5f5;padding:2px 6px;border-radius:4px;font-family:monospace;font-weight:bold;">Esc</kbd> close`;
+        }
+
+        const buttonContainer = modal.querySelector("div:last-child");
+        if (buttonContainer) {
+          buttonContainer.parentNode.insertBefore(hint, buttonContainer.nextSibling);
+        }
       }
-
-      const buttonContainer = modal.querySelector("div:last-child");
-      if (buttonContainer) {
-        buttonContainer.parentNode.insertBefore(hint, buttonContainer.nextSibling);
-      }
-    }
-  }, 100);
-};
+    }, 100);
+  };
 
   showPreviewModal();
 };

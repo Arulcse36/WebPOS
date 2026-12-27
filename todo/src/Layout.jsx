@@ -214,11 +214,9 @@ const ProductsMenu = ({ open, toggle, onNavigate, isSuperAdmin }) => (
             📐 UOM
           </NavLink>
         )}
-        <NavLink to="/products/product" className={({ isActive }) => subItemClass(isActive)} onClick={onNavigate}>
-          🛒 Product
-        </NavLink>
+    
         <NavLink to="/products/ProductBulk" className={({ isActive }) => subItemClass(isActive)} onClick={onNavigate}>
-          📤 Bulk Upload
+          📤 Products
         </NavLink>
         {/* Barcode Manager - Added */}
         <NavLink to="/products/barcodes" className={({ isActive }) => subItemClass(isActive)} onClick={onNavigate}>
@@ -545,10 +543,18 @@ const Layout = ({ onLogout, user, isSuperAdmin }) => {
             />
           </div>
           
-          <div className="p-4 border-t border-slate-700/60 text-xs text-slate-500">
-            <p>Bill Mate POS System</p>
-            <p className="mt-1">v1.0.0</p>
-          </div>
+<div className="p-4 border-t border-slate-700/60 text-xs text-slate-500">
+  <p>Bill Mate POS System</p>
+  <p className="mt-1">v1.0.0</p>
+  <p className="mt-1 text-slate-400">
+    Company ID:{" "}
+    <span className="font-mono text-slate-300 break-all">
+      {
+        localStorage.getItem("companyId") ||
+        "—"}
+    </span>
+  </p>
+</div>
         </div>
       </div>
 

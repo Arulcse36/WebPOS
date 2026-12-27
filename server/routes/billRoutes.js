@@ -57,7 +57,7 @@ router.get('/customers', async (req, res) => {
     // Return default options on error
     res.json({ 
       success: true, 
-      customers: ['Walk-in'] 
+      customers: [] 
     });
   }
 });

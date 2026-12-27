@@ -327,7 +327,7 @@ router.get('/customers', async (req, res) => {
 
     res.json({
       success: true,
-      customers: customers
+      customers: filteredCustomers
     });
 
   } catch (error) {
