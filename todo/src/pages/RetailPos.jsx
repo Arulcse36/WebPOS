@@ -29,6 +29,9 @@ const normalizeBarcodeId = (barcodeDetails) => {
     return String(barcodeDetails._id);
 };
 
+// Every cart line is shown, edited and removed on its own.
+const getCartLineKey = (item) => item.id;
+
 // ─── ProductSearchInput Component ────────────────────────────────────────────
 const ProductSearchInput = forwardRef(({ 
     products, 
@@ -47,6 +50,7 @@ const ProductSearchInput = forwardRef(({
     const [selectedIndex, setSelectedIndex] = useState(-1);
     const [isAdding, setIsAdding] = useState(false);
     const [showPurchaseRate, setShowPurchaseRate] = useState(true);
+    const [rateOnlyMode, setRateOnlyMode] = useState(false);
     
     const inputRef = useRef(null);
     const resultsRef = useRef(null);
@@ -54,10 +58,19 @@ const ProductSearchInput = forwardRef(({
     const priceInputRef = useRef(null);
     const containerRef = useRef(null);
 
+    const focusRate = (delay = 0) => {
+        setTimeout(() => {
+            priceInputRef.current?.focus();
+            priceInputRef.current?.select();
+        }, delay);
+    };
+
     useImperativeHandle(ref, () => ({
         focus: () => {
             if (inputRef.current) {
                 inputRef.current.focus();
+                // Select the text so typing / scanning replaces the current product
+                inputRef.current.select();
             }
         },
         clearAndFocus: () => {
@@ -275,10 +288,9 @@ const ProductSearchInput = forwardRef(({
             setQuantity(1);
             
             setTimeout(() => {
-                if (qtyInputRef.current) {
-                    qtyInputRef.current.focus();
-                    qtyInputRef.current.select();
-                }
+                const target = rateOnlyMode ? priceInputRef.current : qtyInputRef.current;
+                target?.focus();
+                target?.select();
             }, 150);
         }
     }, [selectedProduct, rateType, selectedBarcode]);
@@ -333,10 +345,18 @@ const ProductSearchInput = forwardRef(({
             ...selectedProduct,
             retailRate: price,
             isPriceEdited: true,
-            barcodeDetails: selectedBarcode || null
+            barcodeDetails: selectedBarcode || null,
+            separateLine: rateOnlyMode
         };
         
         onAddToCart(productWithPrice, quantity, price);
+        
+        // Rate-only mode: keep the product selected and stay on Rate
+        if (rateOnlyMode) {
+            setIsAdding(false);
+            focusRate();
+            return;
+        }
         
         setTimeout(() => {
             setSelectedProduct(null);
@@ -391,7 +411,11 @@ const ProductSearchInput = forwardRef(({
     const handlePriceKeyDown = (e) => {
         if (e.key === 'Enter') {
             e.preventDefault();
+            if (e.repeat) return; // holding Enter must not add repeatedly
             handleAdd();
+        } else if (e.key === 'Escape' && rateOnlyMode) {
+            e.preventDefault();
+            ref.current?.clearAndFocus();
         } else if (e.key === 'ArrowUp') {
             e.preventDefault();
             setPrice(prev => roundToTwoDecimals(prev + 1));
@@ -424,7 +448,8 @@ const ProductSearchInput = forwardRef(({
         if (e.key === 'Enter' && !showResults && searchTerm.trim()) {
             e.preventDefault();
             if (selectedProduct) {
-                setTimeout(() => qtyInputRef.current?.focus(), 50);
+                if (rateOnlyMode) focusRate(50);
+                else setTimeout(() => qtyInputRef.current?.focus(), 50);
             } else if (searchResults.length === 1) {
                 handleSelectProduct(searchResults[0]);
             } else if (searchResults.length > 1) {
@@ -737,6 +762,25 @@ const ProductSearchInput = forwardRef(({
                     </div>
                 </div>
 
+                <label className="mt-2 inline-flex items-center gap-2 cursor-pointer select-none">
+                    <input
+                        type="checkbox"
+                        checked={rateOnlyMode}
+                        onChange={(e) => {
+                            setRateOnlyMode(e.target.checked);
+                            if (selectedProduct && e.target.checked) focusRate();
+                            else inputRef.current?.focus();
+                        }}
+                        className="w-4 h-4 text-indigo-600 rounded focus:ring-indigo-500"
+                    />
+                    <span className="text-xs font-medium text-gray-700">Add by rate only</span>
+                    {rateOnlyMode && (
+                        <span className="text-[10px] text-indigo-600">
+                            Type rate + Enter to add · Esc to change product
+                        </span>
+                    )}
+                </label>
+
                 <div className="mt-3 p-2 bg-gray-50 rounded-lg border border-gray-200/60">
                     <div className="flex flex-wrap justify-center items-center gap-3 text-[10px] text-gray-500">
                         <span className="flex items-center gap-1">
@@ -794,8 +838,7 @@ const CartGrid = ({ items, onUpdateQuantity, onRemoveItem, onEditPrice }) => {
         const groups = new Map();
         
         items.forEach((item, index) => {
-            const barcodeId = normalizeBarcodeId(item.barcodeDetails) || 'no-barcode';
-            const key = `${item.product}_${barcodeId}`;
+            const key = getCartLineKey(item);
             
             if (groups.has(key)) {
                 const existing = groups.get(key);
@@ -826,10 +869,7 @@ const CartGrid = ({ items, onUpdateQuantity, onRemoveItem, onEditPrice }) => {
     const handleGroupUpdate = useCallback((groupKey, newQty) => {
         const roundedQty = Math.round(newQty * 1000) / 1000;
         
-        const group = groupedItems.find(g => {
-            const barcodeId = normalizeBarcodeId(g.barcodeDetails) || 'no-barcode';
-            return `${g.product}_${barcodeId}` === groupKey;
-        });
+        const group = groupedItems.find(g => getCartLineKey(g) === groupKey);
         
         if (!group || !group._items || group._items.length === 0) return;
         
@@ -851,10 +891,7 @@ const CartGrid = ({ items, onUpdateQuantity, onRemoveItem, onEditPrice }) => {
     }, [groupedItems, onUpdateQuantity, onRemoveItem]);
 
     const handleRemoveGroup = useCallback((groupKey) => {
-        const group = groupedItems.find(g => {
-            const barcodeId = normalizeBarcodeId(g.barcodeDetails) || 'no-barcode';
-            return `${g.product}_${barcodeId}` === groupKey;
-        });
+        const group = groupedItems.find(g => getCartLineKey(g) === groupKey);
         if (group && group._items) {
             group._items.forEach(item => {
                 onRemoveItem(item.id);
@@ -939,7 +976,7 @@ const CartGrid = ({ items, onUpdateQuantity, onRemoveItem, onEditPrice }) => {
                     </thead>
                     <tbody>
                         {groupedItems.map((item, index) => {
-                            const groupKey = `${item.product}_${normalizeBarcodeId(item.barcodeDetails) || 'no-barcode'}`;
+                            const groupKey = getCartLineKey(item);
                             const isEditing = editingQtyId === groupKey;
                             const itemPrice = typeof item.price === 'number' ? item.price : 0;
                             const itemQty = typeof item.qty === 'number' ? item.qty : (parseFloat(item.qty) || 0);
@@ -1265,9 +1302,12 @@ const RetailPos = () => {
         setCart(prev => {
             const currentCart = Array.isArray(prev) ? prev : [];
             
-            const existingIndex = currentCart.findIndex(i => {
+            // Rate-only entries always get a new line, and are never merged into
+            const existingIndex = product.separateLine ? -1 : currentCart.findIndex(i => {
+                if (i.separateLine) return false;
                 const itemBarcodeId = normalizeBarcodeId(i.barcodeDetails);
-                return i && i.product === productId && itemBarcodeId === barcodeId;
+                return i && i.product === productId && itemBarcodeId === barcodeId
+                    && roundToTwoDecimals(i.price || 0) === price;
             });
             
             if (existingIndex !== -1) {
@@ -1296,7 +1336,8 @@ const RetailPos = () => {
                     total: roundToTwoDecimals(price * quantity),
                     uom: uom,
                     isPriceEdited: customPrice !== null,
-                    barcodeDetails: product.barcodeDetails || null
+                    barcodeDetails: product.barcodeDetails || null,
+                    separateLine: !!product.separateLine
                 };
                 return [...currentCart, newItem];
             }
@@ -2406,11 +2447,10 @@ const RetailPos = () => {
             return;
         }
 
-        const editBarcodeId = normalizeBarcodeId(selectedEditItem.barcodeDetails);
+        const editKey = getCartLineKey(selectedEditItem);
 
         setCart(prevCart => prevCart.map(item => {
-            const itemBarcodeId = normalizeBarcodeId(item.barcodeDetails);
-            if (item.product === selectedEditItem.product && itemBarcodeId === editBarcodeId) {
+            if (getCartLineKey(item) === editKey) {
                 const newTotal = roundToTwoDecimals(item.qty * newPrice);
                 return {
                     ...item,

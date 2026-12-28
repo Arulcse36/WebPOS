@@ -1,4 +1,6 @@
 require("dotenv").config();
+const path = require("path");
+const fs = require("fs");
 const express = require("express");
 const mongoose = require("mongoose");
 const cors = require("cors");
@@ -29,41 +31,66 @@ const Bill = require("./models/Bill");
 // ==================== INITIALIZE APP ====================
 const app = express();
 
+// React build folder (present only in the local/offline package)
+const CLIENT_DIST = path.join(__dirname, "..", "client-dist");
+const INDEX_FILE = path.join(CLIENT_DIST, "index.html");
+const SERVE_CLIENT = fs.existsSync(INDEX_FILE);
+
 // ==================== MIDDLEWARE ====================
 app.use(cors());
 app.use(express.json());
 
 // ==================== API ROUTES ====================
+const api = express.Router();
 
 // Core routes
-app.use("/admin", authRoutes);
-app.use("/bills", billRoutes);
-app.use("/brands", brandRoutes);
-app.use("/categories", categoryRoutes);
-app.use("/companies", companyRoutes);
-app.use("/customers", customerRoutes);
-app.use("/expense-master", expenseMasterRoutes);
-app.use("/expense-transactions", expenseTransactionRoutes);
-app.use("/payment-reports", paymentReportRoutes);
-app.use("/products", productRoutes);
-app.use("/reports", reportRoutes);
-app.use("/uoms", uomRoutes);
-app.use("/users", userRoutes);
-app.use('/barcodes', barcodeRoutes);
-app.use('/estimates', estimateRoutes);
+api.use("/admin", authRoutes);
+api.use("/bills", billRoutes);
+api.use("/brands", brandRoutes);
+api.use("/categories", categoryRoutes);
+api.use("/companies", companyRoutes);
+api.use("/customers", customerRoutes);
+api.use("/expense-master", expenseMasterRoutes);
+api.use("/expense-transactions", expenseTransactionRoutes);
+api.use("/payment-reports", paymentReportRoutes);
+api.use("/products", productRoutes);
+api.use("/reports", reportRoutes);
+api.use("/uoms", uomRoutes);
+api.use("/users", userRoutes);
+api.use("/barcodes", barcodeRoutes);
+api.use("/estimates", estimateRoutes);
 
 // Seed route last
-app.use("/", seedRoutes);
-
+api.use("/", seedRoutes);
 
 // ==================== HEALTH CHECK ====================
-app.get("/", (req, res) => {
+api.get("/health", (req, res) => {
   res.send("API Running 🚀");
 });
 
+app.use("/api", api);
+
+if (SERVE_CLIENT) {
+  // Local mode: React app and API on the same port
+  app.use("/api", (req, res) => res.status(404).json({ message: "Not found" }));
+  app.use(express.static(CLIENT_DIST));
+  app.use((req, res, next) => {
+    if (req.method !== "GET") return next();
+    res.sendFile(INDEX_FILE);
+  });
+} else {
+  // Online/development: the old URLs without /api keep working
+  app.use("/", api);
+  app.get("/", (req, res) => {
+    res.send("API Running 🚀");
+  });
+}
+
 // ==================== DATABASE CONNECTION ====================
+const MONGO_URI = process.env.MONGO_URI || "mongodb://127.0.0.1:27017/billmate";
+
 mongoose
-  .connect(process.env.MONGO_URI, {
+  .connect(MONGO_URI, {
     serverSelectionTimeoutMS: 10000,
   })
   .then(() => {
